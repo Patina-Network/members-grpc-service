@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   prHelpComment:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     name: PR Help Comment
     runs-on: ubuntu-26.04
     steps:
@@ -24,11 +24,7 @@ jobs:
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
           LINT_CI: true
+          SECRETS: ${{ toJSON(secrets) }}
 
       - name: Post available PR commands
-        env:
-          PR_ID: ${{ github.event.pull_request.number }}
-          _GITHUB_APP_APP_ID: ${{ secrets._GITHUB_APP_APP_ID }}
-          _GITHUB_APP_INSTALLATION_ID: ${{ secrets._GITHUB_APP_INSTALLATION_ID }}
-          _GITHUB_APP_PEM_CONTENT: ${{ secrets._GITHUB_APP_PEM_CONTENT }}
-        run: bun run .github/scripts/src/help-message --prId="$PR_ID"
+        run: bun run .github/scripts/src/help-message --prId=${{ github.event.pull_request.number }}

@@ -269,13 +269,12 @@ impl MemberSearch {
         })
     }
 
-    pub fn page_size(&self) -> u32 {
-        self.page_size
+    pub fn page(&self) -> u32 {
+        self.page
     }
 
-    pub fn page_for(&self, matching_total: u64) -> u32 {
-        let pages = matching_total.div_ceil(u64::from(self.page_size)).max(1);
-        u64::from(self.page).min(pages) as u32
+    pub fn page_size(&self) -> u32 {
+        self.page_size
     }
 }
 
@@ -630,14 +629,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn search_page_clamps_to_the_matching_results() {
-        let search = MemberSearch::new(String::new(), vec![], 99, 10).unwrap();
-        assert_eq!(search.page_for(0), 1);
-        assert_eq!(search.page_for(20), 2);
-        assert_eq!(search.page_for(21), 3);
-        assert_eq!(search.page_for(u64::MAX), 99);
-    }
     #[test]
     fn search_rejects_zero_pagination_values() {
         for (page, page_size) in [(0, 10), (1, 0), (0, 0)] {

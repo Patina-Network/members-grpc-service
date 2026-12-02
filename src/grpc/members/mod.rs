@@ -11,7 +11,7 @@ use crate::{
         GetMemberRequest, GetMemberResponse, ListCareersRequest, ListCareersResponse,
         ListGradDatesRequest, ListGradDatesResponse, ListIndustriesRequest, ListIndustriesResponse,
         ListMembersRequest, ListMembersResponse, ListSchoolsRequest, ListSchoolsResponse, Member,
-        MemberRole, SearchMembersRequest, SearchMembersResponse, members_service_server,
+        MemberRole, members_service_server,
     },
 };
 
@@ -36,6 +36,44 @@ impl<R: MembersRepository> MembersService<R> {
             reader: MembersReader::new(repository.clone()),
             repository,
         }
+    }
+
+    async fn search(&self, request: ListMembersRequest) -> Result<ListMembersResponse, Status> {
+        let query = request.query.trim().to_lowercase();
+        if query.len() > 256 {
+            return Err(Status::invalid_argument("query must be at most 256 bytes"));
+        }
+
+        let roles = search_roles(request.roles)?;
+
+        let page_size = match request.page_size {
+            0 => 10,
+            size if size < 0 => {
+                return Err(Status::invalid_argument("page_size must not be negative"));
+            }
+            size => (size as u32).min(100),
+        };
+
+        let search = MemberSearch::new(query, roles, request.page.max(1), page_size)
+            .map_err(Status::invalid_argument)?;
+
+        let result = self
+            .repository
+            .search(search)
+            .await
+            .map_err(database_status)?;
+
+        let pages = result.matching_total.div_ceil(u64::from(page_size));
+
+        Ok(ListMembersResponse {
+            members: result.members.into_iter().map(Into::into).collect(),
+            next_page_token: String::new(),
+            total: result.total,
+            matching_total: result.matching_total,
+            page: result.page,
+            pages,
+            has_next_page: u64::from(result.page) < pages,
+        })
     }
 
     async fn autocomplete(
@@ -74,47 +112,20 @@ impl<R: MembersRepository> members_service_server::MembersService for MembersSer
         &self,
         request: Request<ListMembersRequest>,
     ) -> Result<Response<ListMembersResponse>, Status> {
-        let (members, next_page_token) = self.reader.list(request.into_inner()).await?;
-
-        Ok(ListMembersResponse {
-            members,
-            next_page_token,
-        }
-        .into())
-    }
-
-    async fn search_members(
-        &self,
-        request: Request<SearchMembersRequest>,
-    ) -> Result<Response<SearchMembersResponse>, Status> {
         let request = request.into_inner();
-        let query = request.query.trim().to_lowercase();
-        if query.len() > 256 {
-            return Err(Status::invalid_argument("query must be at most 256 bytes"));
+
+        if request.query.is_empty() && request.roles.is_empty() && request.page == 0 {
+            let (members, next_page_token) = self.reader.list(request).await?;
+
+            return Ok(ListMembersResponse {
+                members,
+                next_page_token,
+                ..Default::default()
+            }
+            .into());
         }
-        let roles = search_roles(request.roles)?;
-        let page_size = match request.page_size {
-            0 => 10,
-            size => size.min(100),
-        };
-        let result = self
-            .repository
-            .search(
-                MemberSearch::new(query, roles, request.page.max(1), page_size)
-                    .map_err(Status::invalid_argument)?,
-            )
-            .await
-            .map_err(database_status)?;
-        let pages = result.matching_total.div_ceil(u64::from(page_size));
-        Ok(Response::new(SearchMembersResponse {
-            members: result.members.into_iter().map(Into::into).collect(),
-            total: result.total,
-            matching_total: result.matching_total,
-            page: result.page,
-            page_size,
-            pages,
-            has_next_page: u64::from(result.page) < pages,
-        }))
+
+        Ok(self.search(request).await?.into())
     }
 
     async fn list_careers(
@@ -427,6 +438,7 @@ mod tests {
                         include_archived,
                         page_size: 1,
                         page_token,
+                        ..Default::default()
                     }))
                     .await
                     .unwrap()
@@ -456,11 +468,12 @@ mod tests {
         }
         let service = MembersService::new(FakeMembersRepository::Stored(rows));
         let response = service
-            .search_members(Request::new(SearchMembersRequest {
+            .list_members(Request::new(ListMembersRequest {
                 query: " ALI ".into(),
                 roles: vec![MemberRole::Mentor as i32],
                 page: 2,
                 page_size: 10,
+                ..Default::default()
             }))
             .await
             .unwrap()
@@ -479,7 +492,7 @@ mod tests {
             [10, 8, 6, 4, 2]
         );
         let empty = service
-            .search_members(Request::new(SearchMembersRequest {
+            .list_members(Request::new(ListMembersRequest {
                 query: "unknown".into(),
                 page: 99,
                 ..Default::default()
@@ -498,27 +511,27 @@ mod tests {
     #[tokio::test]
     async fn search_validates_filters_before_querying() {
         for request in [
-            SearchMembersRequest {
+            ListMembersRequest {
                 roles: vec![0],
                 ..Default::default()
             },
-            SearchMembersRequest {
+            ListMembersRequest {
                 roles: vec![99],
                 ..Default::default()
             },
-            SearchMembersRequest {
+            ListMembersRequest {
                 query: "x".repeat(257),
                 ..Default::default()
             },
         ] {
             let error = disconnected_service()
-                .search_members(Request::new(request))
+                .list_members(Request::new(request))
                 .await
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidArgument);
         }
         let error = disconnected_service()
-            .search_members(Request::new(SearchMembersRequest::default()))
+            .list_members(Request::new(ListMembersRequest::default()))
             .await
             .unwrap_err();
         assert_eq!(error.code(), Code::Unavailable);
@@ -531,7 +544,7 @@ mod tests {
         ));
         for (page, has_next_page) in [(1, true), (2, true), (3, false)] {
             let response = service
-                .search_members(Request::new(SearchMembersRequest {
+                .list_members(Request::new(ListMembersRequest {
                     page,
                     page_size: 10,
                     ..Default::default()
@@ -563,12 +576,15 @@ mod tests {
     async fn search_normalizes_zero_pagination_before_repository_calls() {
         let service = MembersService::new(FakeMembersRepository::Stored(vec![stored(1)]));
         let response = service
-            .search_members(Request::new(SearchMembersRequest::default()))
+            .list_members(Request::new(ListMembersRequest {
+                query: " ".into(),
+                ..Default::default()
+            }))
             .await
             .unwrap()
             .into_inner();
+
         assert_eq!(response.page, 1);
-        assert_eq!(response.page_size, 10);
         assert_eq!(response.members.len(), 1);
     }
 }

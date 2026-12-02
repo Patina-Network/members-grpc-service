@@ -8,6 +8,33 @@ use crate::domain::members::{
     MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_preferences,
 };
 
+const SEARCH_FILTER: &str = r#"
+    "archivedAt" IS NULL
+    AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
+    AND (
+        $1 = ''
+        OR EXISTS (
+            SELECT 1
+            FROM unnest(ARRAY[
+                "firstName",
+                "lastName",
+                "discordId",
+                "discordUsername",
+                "instagramUsername",
+                "linkedinUsername",
+                id::text
+            ]) AS field(value)
+            WHERE starts_with(lower(value), $1)
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM "UserEmails"
+            WHERE "UserEmails"."memberId" = "Member".id
+                AND starts_with(lower("UserEmails".email), $1)
+        )
+    )
+"#;
+
 #[derive(sqlx::FromRow)]
 struct MemberRow {
     id: i32,
@@ -114,6 +141,73 @@ pub struct PgMembersRepository {
 impl PgMembersRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    async fn count_active(tx: &mut sqlx::PgConnection) -> Result<u64, sqlx::Error> {
+        let total: i64 =
+            sqlx::query_scalar(r#"SELECT count(*) FROM "Member" WHERE "archivedAt" IS NULL"#)
+                .fetch_one(tx)
+                .await?;
+
+        Ok(total as u64)
+    }
+
+    async fn count_matching(
+        tx: &mut sqlx::PgConnection,
+        search: &MemberSearch,
+    ) -> Result<u64, sqlx::Error> {
+        let sql = format!(r#"SELECT count(*) FROM "Member" WHERE {SEARCH_FILTER}"#);
+
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(&search.query)
+            .bind(&search.roles)
+            .fetch_one(tx)
+            .await?;
+
+        Ok(total as u64)
+    }
+
+    async fn find_page(
+        tx: &mut sqlx::PgConnection,
+        search: &MemberSearch,
+        page: u32,
+    ) -> Result<Vec<Member>, sqlx::Error> {
+        let sql = format!(
+            r#"
+            SELECT
+                id,
+                "firstName" AS first_name,
+                "lastName" AS last_name,
+                "joinedAt" AS joined_at,
+                "discordId" AS discord_id,
+                "discordUsername" AS discord_username,
+                "linkedinUsername" AS linkedin_username,
+                "instagramUsername" AS instagram_username,
+                career,
+                industry,
+                profile,
+                role,
+                school,
+                grad_date,
+                "updatedAt" AS updated_at,
+                "archivedAt" AS archived_at
+            FROM "Member"
+            WHERE {SEARCH_FILTER}
+            ORDER BY id DESC
+            LIMIT $3 OFFSET $4
+            "#
+        );
+        let page_size = i64::from(search.page_size());
+
+        let rows: Vec<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(&search.query)
+            .bind(&search.roles)
+            .bind(page_size)
+            .bind(i64::from(page - 1) * page_size)
+            .fetch_all(tx)
+            .await?;
+
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     /// Batch-loads stored preferences for `member_ids`, keyed by member id.
@@ -727,68 +821,31 @@ impl MembersRepository for PgMembersRepository {
 
     async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-        let total: i64 =
-            sqlx::query_scalar(r#"SELECT count(*) FROM "Member" WHERE "archivedAt" IS NULL"#)
-                .fetch_one(&mut *tx)
-                .await?;
-        let matching_total: i64 = sqlx::query_scalar(
-            r#"SELECT count(*) FROM "Member" WHERE
-            "archivedAt" IS NULL
-            AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
-            AND ($1 = '' OR EXISTS (
-                SELECT 1 FROM unnest(ARRAY[
-                    "firstName", "lastName", email, "discordId", "discordUsername",
-                    "instagramUsername", "linkedinUsername", id::text
-                ]) AS field(value)
-                WHERE starts_with(lower(value), $1)
-            ))
-        "#,
-        )
-        .bind(&search.query)
-        .bind(&search.roles)
-        .fetch_one(&mut *tx)
-        .await?;
-        let page = search.page_for(matching_total as u64);
-        let rows: Vec<MemberRow> = sqlx::query_as(
-            r#"
-            SELECT id, email, "firstName" AS first_name, "lastName" AS last_name,
-                "joinedAt" AS joined_at, "discordId" AS discord_id,
-                "discordUsername" AS discord_username, "linkedinUsername" AS linkedin_username,
-                "instagramUsername" AS instagram_username, career, industry, profile, role,
-                school, grad_date, "updatedAt" AS updated_at, "archivedAt" AS archived_at
-            FROM "Member" WHERE
-            "archivedAt" IS NULL
-            AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
-            AND ($1 = '' OR EXISTS (
-                SELECT 1 FROM unnest(ARRAY[
-                    "firstName", "lastName", email, "discordId", "discordUsername",
-                    "instagramUsername", "linkedinUsername", id::text
-                ]) AS field(value)
-                WHERE starts_with(lower(value), $1)
-            ))
-         ORDER BY id DESC LIMIT $3 OFFSET $4
-        "#,
-        )
-        .bind(&search.query)
-        .bind(&search.roles)
-        .bind(i64::from(search.page_size()))
-        .bind(i64::from(page - 1) * i64::from(search.page_size()))
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut members: Vec<Member> = rows.into_iter().map(Into::into).collect();
+
+        let total = Self::count_active(&mut tx).await?;
+        let matching_total = Self::count_matching(&mut tx, &search).await?;
+
+        let pages = matching_total
+            .div_ceil(u64::from(search.page_size()))
+            .max(1);
+        let page = u64::from(search.page()).min(pages) as u32;
+
+        let mut members = Self::find_page(&mut tx, &search, page).await?;
+
         let ids: Vec<i32> = members.iter().map(|member| member.id).collect();
         let mut preferences = self.load_preferences(&ids, &mut *tx).await?;
+        let mut emails = self.load_emails(&ids, &mut *tx).await?;
         for member in &mut members {
             member.preferred_communications = preferences.remove(&member.id).unwrap_or_default();
+            (member.email, member.secondary_emails) = emails.remove(&member.id).unwrap_or_default();
         }
+
         tx.commit().await?;
+
         Ok(MemberSearchPage {
             members,
-            total: total as u64,
-            matching_total: matching_total as u64,
+            total,
+            matching_total,
             page,
         })
     }
@@ -1097,6 +1154,7 @@ pub mod fake {
             self.with(|members| {
                 let active: Vec<_> = members.iter().filter(|m| m.archived_at.is_none()).collect();
                 let total = active.len() as u64;
+
                 let mut matching: Vec<_> = active
                     .into_iter()
                     .filter(|m| {
@@ -1105,7 +1163,6 @@ pub mod fake {
                             && [
                                 Some(m.first_name.as_str()),
                                 Some(m.last_name.as_str()),
-                                Some(m.email.as_str()),
                                 m.discord_id.as_deref(),
                                 m.discord_username.as_deref(),
                                 m.instagram_username.as_deref(),
@@ -1114,18 +1171,27 @@ pub mod fake {
                             ]
                             .into_iter()
                             .flatten()
+                            .chain(std::iter::once(m.email.as_str()))
+                            .chain(m.secondary_emails.iter().map(String::as_str))
                             .any(|v| v.to_lowercase().starts_with(&search.query))
                     })
                     .collect();
+
                 matching.sort_by_key(|m| std::cmp::Reverse(m.id));
                 let matching_total = matching.len() as u64;
-                let page = search.page_for(matching_total);
+
+                let pages = matching_total
+                    .div_ceil(u64::from(search.page_size()))
+                    .max(1);
+                let page = u64::from(search.page()).min(pages) as u32;
+
                 let members = matching
                     .into_iter()
                     .skip(((page - 1) * search.page_size()) as usize)
                     .take(search.page_size() as usize)
                     .cloned()
                     .collect();
+
                 Ok(MemberSearchPage {
                     members,
                     total,

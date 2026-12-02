@@ -1575,6 +1575,7 @@ mod tests {
                 include_archived: true,
                 page_size: 1,
                 page_token: String::new(),
+                ..Default::default()
             }))
             .await
             .unwrap()

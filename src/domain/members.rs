@@ -249,6 +249,7 @@ pub struct MemberSearchPage {
     pub total: u64,
     pub matching_total: u64,
     pub page: u32,
+    pub pages: u64,
 }
 
 impl MemberSearch {
@@ -275,6 +276,15 @@ impl MemberSearch {
 
     pub fn page_size(&self) -> u32 {
         self.page_size
+    }
+
+    /// Returns `(page, pages)` for `matching_total` results. There is always
+    /// at least one (possibly empty) page, and a requested page past the end
+    /// is clamped to the last page.
+    pub fn resolve_page(&self, matching_total: u64) -> (u32, u64) {
+        let pages = matching_total.div_ceil(u64::from(self.page_size)).max(1);
+        let page = u64::from(self.page).min(pages) as u32;
+        (page, pages)
     }
 }
 
@@ -633,6 +643,20 @@ mod tests {
     fn search_rejects_zero_pagination_values() {
         for (page, page_size) in [(0, 10), (1, 0), (0, 0)] {
             assert!(MemberSearch::new(String::new(), vec![], page, page_size).is_err());
+        }
+    }
+
+    #[test]
+    fn search_resolves_page_within_bounds() {
+        for (page, matching_total, expected) in [
+            (1, 0, (1, 1)),
+            (5, 0, (1, 1)),
+            (1, 10, (1, 1)),
+            (2, 11, (2, 2)),
+            (99, 31, (4, 4)),
+        ] {
+            let search = MemberSearch::new(String::new(), vec![], page, 10).unwrap();
+            assert_eq!(search.resolve_page(matching_total), expected);
         }
     }
 }

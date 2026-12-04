@@ -1590,6 +1590,27 @@ mod tests {
             .map(|member| member.profile.as_deref())
             .collect();
         assert_eq!(profiles, [Some("notes 1")]);
+
+        for request in [
+            ListMembersRequest {
+                query: "member".into(),
+                ..Default::default()
+            },
+            ListMembersRequest {
+                roles: vec![crate::proto::members::MemberRole::Mentor as i32],
+                ..Default::default()
+            },
+            ListMembersRequest {
+                page: 1,
+                ..Default::default()
+            },
+        ] {
+            let error = service
+                .list_sensitive_members(Request::new(request))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+        }
     }
 
     #[tokio::test]

@@ -13,6 +13,7 @@ const SEARCH_FILTER: &str = r#"
     AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
     AND (
         $1 = ''
+        OR id::text = $1
         OR EXISTS (
             SELECT 1
             FROM unnest(ARRAY[
@@ -21,8 +22,7 @@ const SEARCH_FILTER: &str = r#"
                 "discordId",
                 "discordUsername",
                 "instagramUsername",
-                "linkedinUsername",
-                id::text
+                "linkedinUsername"
             ]) AS field(value)
             WHERE starts_with(lower(value), $1)
         )
@@ -821,14 +821,14 @@ impl MembersRepository for PgMembersRepository {
 
     async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
+        // One snapshot for both counts and the page, so they always agree.
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
 
         let total = Self::count_active(&mut tx).await?;
         let matching_total = Self::count_matching(&mut tx, &search).await?;
-
-        let pages = matching_total
-            .div_ceil(u64::from(search.page_size()))
-            .max(1);
-        let page = u64::from(search.page()).min(pages) as u32;
+        let (page, pages) = search.resolve_page(matching_total);
 
         let mut members = Self::find_page(&mut tx, &search, page).await?;
 
@@ -847,6 +847,7 @@ impl MembersRepository for PgMembersRepository {
             total,
             matching_total,
             page,
+            pages,
         })
     }
 
@@ -1158,32 +1159,31 @@ pub mod fake {
                 let mut matching: Vec<_> = active
                     .into_iter()
                     .filter(|m| {
-                        (search.roles.is_empty()
-                            || m.role.is_some_and(|role| search.roles.contains(&role)))
-                            && [
+                        let role_matches = search.roles.is_empty()
+                            || m.role.is_some_and(|role| search.roles.contains(&role));
+                        let text_matches = search.query.is_empty()
+                            || m.id.to_string() == search.query
+                            || [
                                 Some(m.first_name.as_str()),
                                 Some(m.last_name.as_str()),
                                 m.discord_id.as_deref(),
                                 m.discord_username.as_deref(),
                                 m.instagram_username.as_deref(),
                                 m.linkedin_username.as_deref(),
-                                Some(&m.id.to_string()),
                             ]
                             .into_iter()
                             .flatten()
                             .chain(std::iter::once(m.email.as_str()))
                             .chain(m.secondary_emails.iter().map(String::as_str))
-                            .any(|v| v.to_lowercase().starts_with(&search.query))
+                            .any(|v| v.to_lowercase().starts_with(&search.query));
+                        role_matches && text_matches
                     })
                     .collect();
 
                 matching.sort_by_key(|m| std::cmp::Reverse(m.id));
                 let matching_total = matching.len() as u64;
 
-                let pages = matching_total
-                    .div_ceil(u64::from(search.page_size()))
-                    .max(1);
-                let page = u64::from(search.page()).min(pages) as u32;
+                let (page, pages) = search.resolve_page(matching_total);
 
                 let members = matching
                     .into_iter()
@@ -1197,6 +1197,7 @@ pub mod fake {
                     total,
                     matching_total,
                     page,
+                    pages,
                 })
             })
             .await

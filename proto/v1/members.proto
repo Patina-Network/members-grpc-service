@@ -93,21 +93,44 @@ message GetMemberRequest {
 
 message GetMemberResponse { Member member = 1; }
 
+// Two modes, picked by the request:
+//
+// - Cursor listing (query blank, roles empty, page 0): pages through all
+//   members with page_token / next_page_token. include_archived applies.
+//   The search-only response fields are left unset.
+// - Search (query non-blank, any roles, or page > 0): page-numbered, never
+//   includes archived members. Setting include_archived or page_token is
+//   rejected with INVALID_ARGUMENT, and next_page_token is always empty.
+//
+// listSensitiveMembers only supports cursor listing and rejects query, roles
+// and page.
 message ListMembersRequest {
   bool include_archived = 1;
+  // Cursor listing: see Page. Search: default 10, capped at 100.
   int32 page_size = 2;
   string page_token = 3;
+  // Search: case-insensitive prefix match against first/last name, Discord
+  // id/username, Instagram/LinkedIn username and any email, or an exact
+  // match against the member id. Trimmed; at most 256 bytes.
   string query = 4;
+  // Search: only members with one of these roles. UNSPECIFIED is rejected.
   repeated MemberRole roles = 5;
+  // Search: 1-based page number; 0 means 1. A page past the end returns the
+  // last page (check `page` in the response).
   uint32 page = 6;
 }
 
 message ListMembersResponse {
   repeated Member members = 1;
+  // Cursor listing only.
   string next_page_token = 2;
+  // Search only: active (non-archived) members, ignoring filters.
   uint64 total = 3;
+  // Search only: members matching query and roles.
   uint64 matching_total = 4;
+  // Search only: the page actually returned (after clamping).
   uint32 page = 5;
+  // Search only: always at least 1, even with no matches.
   uint64 pages = 6;
   bool has_next_page = 7;
 }

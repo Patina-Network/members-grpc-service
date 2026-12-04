@@ -63,6 +63,12 @@ impl<R: MembersRepository, T: From<BaseMember>> MembersReader<R, T> {
     }
 
     pub async fn list(&self, request: ListMembersRequest) -> Result<(Vec<T>, String), Status> {
+        if is_search(&request) {
+            return Err(Status::invalid_argument(
+                "query, roles and page are not supported when listing by page_token",
+            ));
+        }
+
         let page = Page::new(
             request.page_size,
             &request.page_token,
@@ -82,6 +88,12 @@ impl<R: MembersRepository, T: From<BaseMember>> MembersReader<R, T> {
             next_page_token,
         ))
     }
+}
+
+/// Whether a `ListMembersRequest` asks for a search (page-numbered, filtered)
+/// rather than a plain cursor-paged list.
+pub fn is_search(request: &ListMembersRequest) -> bool {
+    !request.query.trim().is_empty() || !request.roles.is_empty() || request.page != 0
 }
 
 fn preferences(values: Vec<StoredMethod>) -> Option<PreferredCommunications> {

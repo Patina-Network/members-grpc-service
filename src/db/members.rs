@@ -5,9 +5,37 @@ use sqlx::PgPool;
 
 use crate::domain::members::{
     AutocompleteField, CommunicationMethod, CreateMember, Member, MemberIdentifier, MemberRole,
-    OperationOutcome, UpdateMember, normalize_preferences,
+    MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_preferences,
 };
 
+const SEARCH_FILTER: &str = r#"
+    "archivedAt" IS NULL
+    AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
+    AND (
+        $1 = ''
+        OR id::text = $1
+        OR EXISTS (
+            SELECT 1
+            FROM unnest(ARRAY[
+                "firstName",
+                "lastName",
+                "discordId",
+                "discordUsername",
+                "instagramUsername",
+                "linkedinUsername"
+            ]) AS field(value)
+            WHERE starts_with(lower(value), $1)
+        )
+        OR EXISTS (
+            SELECT 1
+            FROM "UserEmails"
+            WHERE "UserEmails"."memberId" = "Member".id
+                AND starts_with(lower("UserEmails".email), $1)
+        )
+    )
+"#;
+
+#[derive(sqlx::FromRow)]
 struct MemberRow {
     id: i32,
     first_name: String,
@@ -67,6 +95,11 @@ pub trait MembersRepository: Send + Sync + 'static {
         limit: i64,
     ) -> impl Future<Output = Result<Vec<Member>, sqlx::Error>> + Send;
 
+    fn search(
+        &self,
+        search: MemberSearch,
+    ) -> impl Future<Output = Result<MemberSearchPage, sqlx::Error>> + Send;
+
     fn create_member(
         &self,
         input: CreateMember,
@@ -108,6 +141,73 @@ pub struct PgMembersRepository {
 impl PgMembersRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    async fn count_active(tx: &mut sqlx::PgConnection) -> Result<u64, sqlx::Error> {
+        let total: i64 =
+            sqlx::query_scalar(r#"SELECT count(*) FROM "Member" WHERE "archivedAt" IS NULL"#)
+                .fetch_one(tx)
+                .await?;
+
+        Ok(total as u64)
+    }
+
+    async fn count_matching(
+        tx: &mut sqlx::PgConnection,
+        search: &MemberSearch,
+    ) -> Result<u64, sqlx::Error> {
+        let sql = format!(r#"SELECT count(*) FROM "Member" WHERE {SEARCH_FILTER}"#);
+
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(&search.query)
+            .bind(&search.roles)
+            .fetch_one(tx)
+            .await?;
+
+        Ok(total as u64)
+    }
+
+    async fn find_page(
+        tx: &mut sqlx::PgConnection,
+        search: &MemberSearch,
+        page: u32,
+    ) -> Result<Vec<Member>, sqlx::Error> {
+        let sql = format!(
+            r#"
+            SELECT
+                id,
+                "firstName" AS first_name,
+                "lastName" AS last_name,
+                "joinedAt" AS joined_at,
+                "discordId" AS discord_id,
+                "discordUsername" AS discord_username,
+                "linkedinUsername" AS linkedin_username,
+                "instagramUsername" AS instagram_username,
+                career,
+                industry,
+                profile,
+                role,
+                school,
+                grad_date,
+                "updatedAt" AS updated_at,
+                "archivedAt" AS archived_at
+            FROM "Member"
+            WHERE {SEARCH_FILTER}
+            ORDER BY id DESC
+            LIMIT $3 OFFSET $4
+            "#
+        );
+        let page_size = i64::from(search.page_size());
+
+        let rows: Vec<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(&search.query)
+            .bind(&search.roles)
+            .bind(page_size)
+            .bind(i64::from(page - 1) * page_size)
+            .fetch_all(tx)
+            .await?;
+
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     /// Batch-loads stored preferences for `member_ids`, keyed by member id.
@@ -719,6 +819,38 @@ impl MembersRepository for PgMembersRepository {
         Ok(members)
     }
 
+    async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        // One snapshot for both counts and the page, so they always agree.
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+
+        let total = Self::count_active(&mut tx).await?;
+        let matching_total = Self::count_matching(&mut tx, &search).await?;
+        let (page, pages) = search.resolve_page(matching_total);
+
+        let mut members = Self::find_page(&mut tx, &search, page).await?;
+
+        let ids: Vec<i32> = members.iter().map(|member| member.id).collect();
+        let mut preferences = self.load_preferences(&ids, &mut *tx).await?;
+        let mut emails = self.load_emails(&ids, &mut *tx).await?;
+        for member in &mut members {
+            member.preferred_communications = preferences.remove(&member.id).unwrap_or_default();
+            (member.email, member.secondary_emails) = emails.remove(&member.id).unwrap_or_default();
+        }
+
+        tx.commit().await?;
+
+        Ok(MemberSearchPage {
+            members,
+            total,
+            matching_total,
+            page,
+            pages,
+        })
+    }
+
     async fn create_member(&self, input: CreateMember) -> Result<Member, sqlx::Error> {
         let now = Utc::now();
         let mut tx = self.pool.begin().await?;
@@ -1015,6 +1147,58 @@ pub mod fake {
                     .take(limit as usize)
                     .cloned()
                     .collect())
+            })
+            .await
+        }
+
+        async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
+            self.with(|members| {
+                let active: Vec<_> = members.iter().filter(|m| m.archived_at.is_none()).collect();
+                let total = active.len() as u64;
+
+                let mut matching: Vec<_> = active
+                    .into_iter()
+                    .filter(|m| {
+                        let role_matches = search.roles.is_empty()
+                            || m.role.is_some_and(|role| search.roles.contains(&role));
+                        let text_matches = search.query.is_empty()
+                            || m.id.to_string() == search.query
+                            || [
+                                Some(m.first_name.as_str()),
+                                Some(m.last_name.as_str()),
+                                m.discord_id.as_deref(),
+                                m.discord_username.as_deref(),
+                                m.instagram_username.as_deref(),
+                                m.linkedin_username.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .chain(std::iter::once(m.email.as_str()))
+                            .chain(m.secondary_emails.iter().map(String::as_str))
+                            .any(|v| v.to_lowercase().starts_with(&search.query));
+                        role_matches && text_matches
+                    })
+                    .collect();
+
+                matching.sort_by_key(|m| std::cmp::Reverse(m.id));
+                let matching_total = matching.len() as u64;
+
+                let (page, pages) = search.resolve_page(matching_total);
+
+                let members = matching
+                    .into_iter()
+                    .skip(((page - 1) * search.page_size()) as usize)
+                    .take(search.page_size() as usize)
+                    .cloned()
+                    .collect();
+
+                Ok(MemberSearchPage {
+                    members,
+                    total,
+                    matching_total,
+                    page,
+                    pages,
+                })
             })
             .await
         }

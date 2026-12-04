@@ -97,11 +97,19 @@ message ListMembersRequest {
   bool include_archived = 1;
   int32 page_size = 2;
   string page_token = 3;
+  string query = 4;
+  repeated MemberRole roles = 5;
+  uint32 page = 6;
 }
 
 message ListMembersResponse {
   repeated Member members = 1;
   string next_page_token = 2;
+  uint64 total = 3;
+  uint64 matching_total = 4;
+  uint32 page = 5;
+  uint64 pages = 6;
+  bool has_next_page = 7;
 }
 
 message ListCareersRequest {

@@ -18,4 +18,4 @@ runs:
     - name: Build and push server image
       shell: bash
       id: build-image
-      run: bun run .github/scripts/src/build-server --getGhaOutput=true --arch="${{ inputs.ARCH }}"
+      run: bun run .ci/scripts/src/build-server --getGhaOutput=true --arch="${{ inputs.ARCH }}"

@@ -64,6 +64,7 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           INSTALL_JUST: true
           INSTALL_MIGRATE: "true"
@@ -84,4 +85,4 @@ jobs:
           DATABASE_USER: ${{ secrets.STAGING_MIGRATION_DATABASE_USER }}
           DATABASE_PASSWORD: ${{ secrets.STAGING_MIGRATION_DATABASE_PASSWORD }}
           DATABASE_SSLMODE: require
-        run: bun run .github/scripts/src/migrate-staging --author="$AUTHOR" --runUrl="$RUN_URL"
+        run: bun run .ci/scripts/src/migrate-staging --author="$AUTHOR" --runUrl="$RUN_URL"

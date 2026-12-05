@@ -27,11 +27,12 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           INSTALL_JUST: true
           INSTALL_MIGRATE: "true"
 
       - name: Test database migrations
-        run: bun run .github/scripts/src/test/run-migration-tests.ts
+        run: bun run .ci/scripts/src/test/run-migration-tests.ts
 
   test:
     name: Run Tests
@@ -44,6 +45,7 @@ jobs:
       - name: Setup pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
           INSTALL_JUST: true
@@ -72,6 +74,7 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
           HEADSCALE_ADDRESS: ${{ secrets.HEADSCALE_ADDRESS }}
@@ -83,13 +86,13 @@ jobs:
           CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
 
       - name: Prepare SQLx metadata
-        run: bun run .github/scripts/src/prepare-sqlx
+        run: bun run .ci/scripts/src/prepare-sqlx
 
       - name: Run Tests
         run: cargo test
 
       - name: Run script
-        run: bun run .github/scripts/src/build-clients/beta --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }}
+        run: bun run .ci/scripts/src/build-clients/beta --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }}
 
   buildUploadServerImageStaging:
     name: Build and upload staging gRPC server (${{ matrix.arch }})
@@ -115,6 +118,7 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
           HEADSCALE_ADDRESS: ${{ secrets.HEADSCALE_ADDRESS }}
@@ -126,13 +130,13 @@ jobs:
           CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
 
       - name: Prepare SQLx metadata
-        run: bun run .github/scripts/src/prepare-sqlx
+        run: bun run .ci/scripts/src/prepare-sqlx
 
       - name: Run Tests
         run: cargo test
 
       - name: Run script
-        run: bun run .github/scripts/src/build-server/staging --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }} --arch=${{ matrix.arch }}
+        run: bun run .ci/scripts/src/build-server/staging --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }} --arch=${{ matrix.arch }}
 
   deployStaging:
     name: Deploy to staging
@@ -154,6 +158,7 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           SECRETS: ${{ toJSON(secrets) }}
           LINT_CI: true
 
@@ -184,6 +189,7 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           INSTALL_JUST: true
           INSTALL_MIGRATE: "true"
           HEADSCALE_ADDRESS: ${{ secrets.HEADSCALE_ADDRESS }}
@@ -226,6 +232,7 @@ jobs:
       - name: Setup pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           INSTALL_PROTO_DEPENDENCIES: true
           INSTALL_JUST: true
@@ -234,7 +241,7 @@ jobs:
           SECRETS: ${{ toJSON(secrets) }}
 
       - name: Prepare SQLx metadata
-        run: bun run .github/scripts/src/prepare-sqlx
+        run: bun run .ci/scripts/src/prepare-sqlx
 
       - name: Build image
         uses: ./.github/composite/build-server
@@ -258,6 +265,7 @@ jobs:
       - name: Setup pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
 

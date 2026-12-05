@@ -18,4 +18,4 @@ runs:
   steps:
     - name: Promote tag
       shell: bash
-      run: bun run .github/scripts/src/promote-server --originalTag "${{ inputs.ORIGINAL_TAG }}" --newGithubTag "${{ inputs.NEW_GITHUB_TAG }}" --arch "${{ inputs.ARCH }}"
+      run: bun run .ci/scripts/src/promote-server --originalTag "${{ inputs.ORIGINAL_TAG }}" --newGithubTag "${{ inputs.NEW_GITHUB_TAG }}" --arch "${{ inputs.ARCH }}"

@@ -6,4 +6,4 @@ runs:
   steps:
     - name: Run & upload tests
       shell: bash
-      run: bun run .github/scripts/src/test
+      run: bun run .ci/scripts/src/test

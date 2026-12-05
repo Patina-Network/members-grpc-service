@@ -1,4 +1,4 @@
 .git
 target
-.github/scripts/node_modules
+.ci/scripts/node_modules
 .DS_Store

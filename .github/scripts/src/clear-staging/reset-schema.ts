@@ -52,7 +52,6 @@ export async function resetSchema(database: StagingDatabase) {
 
   await using sql = new SQL(url.toString(), { database: database.name });
 
-  // No transaction: a single DO statement is already atomic.
   await sql`
     DO $$
     DECLARE object record;

@@ -396,8 +396,6 @@ impl PgMembersRepository {
         Ok(())
     }
 
-    /// Needs a transaction: `FOR UPDATE` must hold the row lock until the
-    /// write, and a failed insert must roll back the deletes before it.
     async fn update_in_transaction(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -819,7 +817,6 @@ impl MembersRepository for PgMembersRepository {
     }
 
     async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
-        // No transaction: read-only. Counts and page may be a write apart
         let total = Self::count_active(&self.pool).await?;
         let matching_total = Self::count_matching(&self.pool, &search).await?;
         let (page, pages) = search.resolve_page(matching_total);
@@ -845,7 +842,6 @@ impl MembersRepository for PgMembersRepository {
 
     async fn create_member(&self, input: CreateMember) -> Result<Member, sqlx::Error> {
         let now = Utc::now();
-        // Transaction needed: a failed email or preference insert must roll back the "Member" row
         let mut tx = self.pool.begin().await?;
         let preferences = normalize_preferences(input.preferred_communications.unwrap_or_default());
         let secondary_emails = input.secondary_emails.unwrap_or_default();
@@ -912,7 +908,6 @@ impl MembersRepository for PgMembersRepository {
     }
 
     async fn update_member(&self, input: UpdateMember) -> Result<Member, sqlx::Error> {
-        // Transaction needed: see `update_in_transaction`.
         let mut tx = self.pool.begin().await?;
         let result = self.update_in_transaction(&mut tx, input, false).await?;
         tx.commit().await?;
@@ -921,7 +916,6 @@ impl MembersRepository for PgMembersRepository {
     }
 
     async fn update_operation(&self, input: UpdateMember) -> Result<OperationOutcome, sqlx::Error> {
-        // Transaction needed: see `update_in_transaction`.
         let mut tx = self.pool.begin().await?;
         let result = self.update_in_transaction(&mut tx, input, true).await?;
         tx.commit().await?;

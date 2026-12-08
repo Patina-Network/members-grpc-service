@@ -143,32 +143,29 @@ impl PgMembersRepository {
         Self { pool }
     }
 
-    async fn count_active(tx: &mut sqlx::PgConnection) -> Result<u64, sqlx::Error> {
+    async fn count_active(pool: &PgPool) -> Result<u64, sqlx::Error> {
         let total: i64 =
             sqlx::query_scalar(r#"SELECT count(*) FROM "Member" WHERE "archivedAt" IS NULL"#)
-                .fetch_one(tx)
+                .fetch_one(pool)
                 .await?;
 
         Ok(total as u64)
     }
 
-    async fn count_matching(
-        tx: &mut sqlx::PgConnection,
-        search: &MemberSearch,
-    ) -> Result<u64, sqlx::Error> {
+    async fn count_matching(pool: &PgPool, search: &MemberSearch) -> Result<u64, sqlx::Error> {
         let sql = format!(r#"SELECT count(*) FROM "Member" WHERE {SEARCH_FILTER}"#);
 
         let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&search.query)
             .bind(&search.roles)
-            .fetch_one(tx)
+            .fetch_one(pool)
             .await?;
 
         Ok(total as u64)
     }
 
     async fn find_page(
-        tx: &mut sqlx::PgConnection,
+        pool: &PgPool,
         search: &MemberSearch,
         page: u32,
     ) -> Result<Vec<Member>, sqlx::Error> {
@@ -204,7 +201,7 @@ impl PgMembersRepository {
             .bind(&search.roles)
             .bind(page_size)
             .bind(i64::from(page - 1) * page_size)
-            .fetch_all(tx)
+            .fetch_all(pool)
             .await?;
 
         Ok(rows.into_iter().map(Into::into).collect())
@@ -820,27 +817,19 @@ impl MembersRepository for PgMembersRepository {
     }
 
     async fn search(&self, search: MemberSearch) -> Result<MemberSearchPage, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        // One snapshot for both counts and the page, so they always agree.
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-
-        let total = Self::count_active(&mut tx).await?;
-        let matching_total = Self::count_matching(&mut tx, &search).await?;
+        let total = Self::count_active(&self.pool).await?;
+        let matching_total = Self::count_matching(&self.pool, &search).await?;
         let (page, pages) = search.resolve_page(matching_total);
 
-        let mut members = Self::find_page(&mut tx, &search, page).await?;
+        let mut members = Self::find_page(&self.pool, &search, page).await?;
 
         let ids: Vec<i32> = members.iter().map(|member| member.id).collect();
-        let mut preferences = self.load_preferences(&ids, &mut *tx).await?;
-        let mut emails = self.load_emails(&ids, &mut *tx).await?;
+        let mut preferences = self.load_preferences(&ids, &self.pool).await?;
+        let mut emails = self.load_emails(&ids, &self.pool).await?;
         for member in &mut members {
             member.preferred_communications = preferences.remove(&member.id).unwrap_or_default();
             (member.email, member.secondary_emails) = emails.remove(&member.id).unwrap_or_default();
         }
-
-        tx.commit().await?;
 
         Ok(MemberSearchPage {
             members,

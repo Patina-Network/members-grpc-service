@@ -24,13 +24,13 @@ const SEARCH_FILTER: &str = r#"
                 "instagramUsername",
                 "linkedinUsername"
             ]) AS field(value)
-            WHERE starts_with(lower(value), $1)
+            WHERE value ILIKE '%' || $1 || '%'
         )
         OR EXISTS (
             SELECT 1
             FROM "UserEmails"
             WHERE "UserEmails"."memberId" = "Member".id
-                AND starts_with(lower("UserEmails".email), $1)
+                AND "UserEmails".email ILIKE '%' || $1 || '%'
         )
     )
 "#;

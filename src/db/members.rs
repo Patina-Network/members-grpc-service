@@ -396,13 +396,12 @@ impl PgMembersRepository {
         Ok(())
     }
 
-    async fn update_in_transaction(
+    async fn lock_member(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        input: UpdateMember,
-        skip_unchanged: bool,
-    ) -> Result<UpdateResult, sqlx::Error> {
-        let mut before: Member = sqlx::query_as!(
+        member_id: i32,
+    ) -> Result<Member, sqlx::Error> {
+        let mut member: Member = sqlx::query_as!(
             MemberRow,
             r#"
             SELECT
@@ -428,30 +427,25 @@ impl PgMembersRepository {
                 id = $1
             FOR UPDATE
             "#,
-            input.member_id
+            member_id
         )
         .fetch_one(&mut **tx)
         .await?
         .into();
-        before.preferred_communications =
-            self.load_member_preferences(before.id, &mut **tx).await?;
-        (before.email, before.secondary_emails) =
-            self.load_member_emails(before.id, &mut **tx).await?;
+        member.preferred_communications =
+            self.load_member_preferences(member.id, &mut **tx).await?;
+        (member.email, member.secondary_emails) =
+            self.load_member_emails(member.id, &mut **tx).await?;
+        Ok(member)
+    }
 
-        let after = input.apply(&before)?;
-
-        if skip_unchanged && after == before {
-            return Ok(UpdateResult {
-                before,
-                after,
-                changed: false,
-            });
-        }
-
-        let preferences = after.preferred_communications.clone();
-        let email = after.email.clone();
-        let secondary_emails = after.secondary_emails.clone();
-        let mut after: Member = sqlx::query_as!(
+    async fn write_update(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        before: &Member,
+        after: Member,
+    ) -> Result<Member, sqlx::Error> {
+        let row: Member = sqlx::query_as!(
             MemberRow,
             r#"
             UPDATE
@@ -510,16 +504,15 @@ impl PgMembersRepository {
         .fetch_one(&mut **tx)
         .await?
         .into();
-        if preferences != before.preferred_communications {
-            self.replace_preferences(tx, before.id, &preferences)
+        if after.preferred_communications != before.preferred_communications {
+            self.replace_preferences(tx, before.id, &after.preferred_communications)
                 .await?;
         }
-        after.preferred_communications = preferences;
 
         // UNIQUE(email) forces this order: drop old secondaries, swap the primary,
         // then insert new secondaries. Covers promoting a secondary to primary and
         // demoting the primary to a secondary in one request.
-        let secondaries_changed = secondary_emails != before.secondary_emails;
+        let secondaries_changed = after.secondary_emails != before.secondary_emails;
         if secondaries_changed {
             sqlx::query!(
                 r#"
@@ -534,7 +527,7 @@ impl PgMembersRepository {
             .execute(&mut **tx)
             .await?;
         }
-        if email != before.email {
+        if after.email != before.email {
             sqlx::query!(
                 r#"
                 DELETE FROM
@@ -547,19 +540,19 @@ impl PgMembersRepository {
             )
             .execute(&mut **tx)
             .await?;
-            self.insert_primary_email(tx, before.id, &email).await?;
-        }
-        after.email = email;
-        if secondaries_changed && !secondary_emails.is_empty() {
-            self.insert_secondary_emails(tx, before.id, &secondary_emails)
+            self.insert_primary_email(tx, before.id, &after.email)
                 .await?;
         }
-        after.secondary_emails = secondary_emails;
+        if secondaries_changed && !after.secondary_emails.is_empty() {
+            self.insert_secondary_emails(tx, before.id, &after.secondary_emails)
+                .await?;
+        }
 
-        Ok(UpdateResult {
-            before,
-            after,
-            changed: true,
+        Ok(Member {
+            email: after.email,
+            preferred_communications: after.preferred_communications,
+            secondary_emails: after.secondary_emails,
+            ..row
         })
     }
 
@@ -598,11 +591,14 @@ impl PgMembersRepository {
         )
         .fetch_optional(&self.pool)
         .await?;
+        let changed = updated.is_some();
 
-        let Some(stored) = updated else {
-            let existing = sqlx::query_as!(
-                MemberRow,
-                r#"
+        let row = match updated {
+            Some(row) => row,
+            None => {
+                sqlx::query_as!(
+                    MemberRow,
+                    r#"
                 SELECT
                     id,
                     "firstName" AS first_name,
@@ -625,26 +621,19 @@ impl PgMembersRepository {
                 WHERE
                     id = $1
                 "#,
-                member_id
-            )
-            .fetch_one(&self.pool)
-            .await?;
-
-            let mut existing: Member = existing.into();
-            existing.preferred_communications = self
-                .load_member_preferences(existing.id, &self.pool)
-                .await?;
-            (existing.email, existing.secondary_emails) =
-                self.load_member_emails(existing.id, &self.pool).await?;
-            return Ok((existing, false));
+                    member_id
+                )
+                .fetch_one(&self.pool)
+                .await?
+            }
         };
 
-        let mut stored: Member = stored.into();
-        stored.preferred_communications =
-            self.load_member_preferences(stored.id, &self.pool).await?;
-        (stored.email, stored.secondary_emails) =
-            self.load_member_emails(stored.id, &self.pool).await?;
-        Ok((stored, true))
+        let mut member: Member = row.into();
+        member.preferred_communications =
+            self.load_member_preferences(member.id, &self.pool).await?;
+        (member.email, member.secondary_emails) =
+            self.load_member_emails(member.id, &self.pool).await?;
+        Ok((member, changed))
     }
 }
 
@@ -909,18 +898,30 @@ impl MembersRepository for PgMembersRepository {
 
     async fn update_member(&self, input: UpdateMember) -> Result<Member, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let result = self.update_in_transaction(&mut tx, input, false).await?;
+        let before = self.lock_member(&mut tx, input.member_id).await?;
+        let after = input.apply(&before)?;
+        let after = self.write_update(&mut tx, &before, after).await?;
         tx.commit().await?;
 
-        Ok(result.after)
+        Ok(after)
     }
 
     async fn update_operation(&self, input: UpdateMember) -> Result<OperationOutcome, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let result = self.update_in_transaction(&mut tx, input, true).await?;
+        let before = self.lock_member(&mut tx, input.member_id).await?;
+        let after = input.apply(&before)?;
+        let outcome = if after == before {
+            OperationOutcome::Unchanged(after)
+        } else {
+            let after = self.write_update(&mut tx, &before, after).await?;
+            OperationOutcome::Updated {
+                before: Box::new(before),
+                after: Box::new(after),
+            }
+        };
         tx.commit().await?;
 
-        Ok(result.into_outcome())
+        Ok(outcome)
     }
 
     async fn archive_member(&self, member_id: i32) -> Result<Member, sqlx::Error> {
@@ -1041,25 +1042,6 @@ impl MembersRepository for PgMembersRepository {
                 .fetch_all(&self.pool)
                 .await
             }
-        }
-    }
-}
-
-struct UpdateResult {
-    before: Member,
-    after: Member,
-    changed: bool,
-}
-
-impl UpdateResult {
-    fn into_outcome(self) -> OperationOutcome {
-        if self.changed {
-            OperationOutcome::Updated {
-                before: Box::new(self.before),
-                after: Box::new(self.after),
-            }
-        } else {
-            OperationOutcome::Unchanged(self.after)
         }
     }
 }

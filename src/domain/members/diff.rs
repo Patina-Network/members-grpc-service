@@ -3,9 +3,10 @@ use super::Member;
 impl Member {
     pub fn changed_fields(&self, after: &Member) -> Vec<&'static str> {
         macro_rules! changed {
-            ($($field:ident),*) => {
-                [$((stringify!($field), self.$field != after.$field)),*]
-            };
+            ($($field:ident),*) => {{
+                let Member { id: _, $($field),* } = self;
+                [$((stringify!($field), *$field != after.$field)),*]
+            }};
         }
 
         changed!(
@@ -99,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_fields_names_every_field_in_a_fixed_order() {
+    fn changed_fields_use_a_fixed_order() {
         let before = stored();
         let after = Member {
             id: 99,

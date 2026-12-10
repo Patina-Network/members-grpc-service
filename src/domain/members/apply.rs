@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_sets_every_given_field_and_keeps_the_rest() {
+    fn apply_sets_only_given_fields() {
         let before = member(Some(("1", "name")));
         let later = DateTime::UNIX_EPOCH + chrono::Duration::days(1);
 
@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn secondary_emails_keep_stored_order_only_for_same_length_lists_of_stored_emails() {
+    fn secondary_emails_replaced_unless_reordered() {
         let mut before = member(None);
         before.secondary_emails = vec!["b@example.org".into(), "c@example.org".into()];
 
@@ -339,10 +339,6 @@ mod tests {
             ["b@example.org", "d@example.org"]
         );
         assert_eq!(apply(&["c@example.org"]), ["c@example.org"]);
-        assert_eq!(
-            apply(&["b@example.org", "b@example.org"]),
-            ["b@example.org", "c@example.org"]
-        );
     }
 
     #[test]

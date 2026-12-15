@@ -1,3 +1,5 @@
+mod outcome;
+
 use std::{collections::HashSet, time::Duration};
 
 use chrono::{DateTime, Utc};
@@ -7,8 +9,8 @@ use tonic::{Request, Response, Status};
 use crate::{
     db::members::MembersRepository,
     domain::members::{
-        CommunicationMethod, CreateMember, Member as StoredMember, MemberIdentifier, MemberRole,
-        OperationOutcome, UpdateMember, UpsertWrite,
+        CommunicationMethod, CreateMember, MemberIdentifier, MemberRole, OperationOutcome,
+        UpdateMember, UpsertWrite,
     },
     grpc::{
         database_status, parse_timestamp, validate_discord_id, validate_email, validate_member_id,
@@ -20,9 +22,8 @@ use crate::{
         admin::{
             ArchiveMemberRequest, ArchiveMemberResponse, BulkMemberOperationsRequest,
             BulkMemberOperationsResponse, CreateMemberRequest, CreateMemberResponse,
-            GetSensitiveMemberResponse, ListSensitiveMembersResponse, MemberArchived,
-            MemberCreated, MemberOperation, MemberOperationFailed, MemberOperationResult,
-            MemberUnchanged, MemberUpdated, SensitiveMember, UpdateMemberRequest,
+            GetSensitiveMemberResponse, ListSensitiveMembersResponse, MemberOperation,
+            MemberOperationFailed, MemberOperationResult, SensitiveMember, UpdateMemberRequest,
             UpdateMemberResponse, member_operation::Operation, member_operation_result::Outcome,
             members_admin_service_server,
         },
@@ -487,81 +488,13 @@ impl<R: MembersRepository> members_admin_service_server::MembersAdminService
     }
 }
 
-fn changed_fields(before: &StoredMember, after: &StoredMember) -> prost_types::FieldMask {
-    let fields = [
-        ("email", before.email != after.email),
-        ("first_name", before.first_name != after.first_name),
-        ("last_name", before.last_name != after.last_name),
-        ("joined_at", before.joined_at != after.joined_at),
-        ("discord_id", before.discord_id != after.discord_id),
-        (
-            "discord_username",
-            before.discord_username != after.discord_username,
-        ),
-        ("updated_at", before.updated_at != after.updated_at),
-        ("archived_at", before.archived_at != after.archived_at),
-        (
-            "linkedin_username",
-            before.linkedin_username != after.linkedin_username,
-        ),
-        (
-            "instagram_username",
-            before.instagram_username != after.instagram_username,
-        ),
-        ("career", before.career != after.career),
-        ("industry", before.industry != after.industry),
-        ("school", before.school != after.school),
-        ("grad_date", before.grad_date != after.grad_date),
-        ("profile", before.profile != after.profile),
-        ("role", before.role != after.role),
-        (
-            "preferred_communications",
-            before.preferred_communications != after.preferred_communications,
-        ),
-        (
-            "secondary_emails",
-            before.secondary_emails != after.secondary_emails,
-        ),
-    ];
-
-    prost_types::FieldMask {
-        paths: fields
-            .into_iter()
-            .filter(|(_, changed)| *changed)
-            .map(|(field, _)| field.to_owned())
-            .collect(),
-    }
-}
-
-impl From<OperationOutcome> for Outcome {
-    fn from(value: OperationOutcome) -> Self {
-        match value {
-            OperationOutcome::Created(member) => Outcome::Created(MemberCreated {
-                member: Some(member.into()),
-            }),
-            OperationOutcome::Archived(member) => Outcome::Archived(MemberArchived {
-                member: Some(member.into()),
-            }),
-            OperationOutcome::Unchanged(member) => Outcome::Unchanged(MemberUnchanged {
-                member: Some(member.into()),
-            }),
-            OperationOutcome::Updated { before, after } => {
-                Outcome::Updated(Box::new(MemberUpdated {
-                    changed_fields: Some(changed_fields(&before, &after)),
-                    before: Some((*before).into()),
-                    after: Some((*after).into()),
-                }))
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::db::members::fake::FakeMembersRepository;
     use tonic::Code;
 
     use crate::{
+        domain::members::Member as StoredMember,
         grpc::timestamp,
         proto::members::{SecondaryEmails, admin::UpsertMemberRequest},
     };
@@ -610,10 +543,7 @@ mod tests {
             let after = update.apply(&before).unwrap();
             assert_eq!(after.school.as_deref(), Some(value));
             assert_eq!(after.grad_date.as_deref(), Some(value));
-            assert_eq!(
-                changed_fields(&before, &after).paths,
-                ["school", "grad_date"]
-            );
+            assert_eq!(before.changed_fields(&after), ["school", "grad_date"]);
             let public = crate::proto::members::Member::from(after.clone());
             let admin = SensitiveMember::from(after.clone());
             assert_eq!(public.school, admin.school);
@@ -1007,7 +937,7 @@ mod tests {
             } else {
                 vec!["preferred_communications".into()]
             };
-            assert_eq!(changed_fields(&before, &after).paths, expected_paths);
+            assert_eq!(before.changed_fields(&after), expected_paths);
             let public = crate::proto::members::Member::from(after.clone());
             let sensitive = SensitiveMember::from(after);
             assert_eq!(
@@ -1220,7 +1150,7 @@ mod tests {
             .apply(&before)
             .unwrap();
             assert_eq!(after.role, Some(role));
-            assert_eq!(changed_fields(&before, &after).paths, ["role"]);
+            assert_eq!(before.changed_fields(&after), ["role"]);
             let public = crate::proto::members::Member::from(after.clone());
             let sensitive = SensitiveMember::from(after.clone());
             assert_eq!(public.role, Some(proto.into()));
@@ -1350,38 +1280,6 @@ mod tests {
             panic!("expected an invalid secondary email to be rejected");
         };
         assert_eq!(error.code(), Code::InvalidArgument);
-    }
-
-    #[test]
-    fn changed_fields_lists_only_differing_fields() {
-        let before = StoredMember {
-            discord_id: Some("1".into()),
-            discord_username: Some("name".into()),
-            profile: Some("notes".into()),
-            ..stored(1)
-        };
-
-        assert!(changed_fields(&before, &before).paths.is_empty());
-
-        let after = StoredMember {
-            email: "b@example.org".into(),
-            discord_id: None,
-            discord_username: None,
-            career: Some("Designer".into()),
-            profile: None,
-            ..before.clone()
-        };
-
-        assert_eq!(
-            changed_fields(&before, &after).paths,
-            [
-                "email",
-                "discord_id",
-                "discord_username",
-                "career",
-                "profile"
-            ]
-        );
     }
 
     #[tokio::test]

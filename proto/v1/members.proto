@@ -32,6 +32,8 @@ enum MemberRole {
   MEMBER_ROLE_BOARD = 1;
   MEMBER_ROLE_MENTEE = 2;
   MEMBER_ROLE_MENTOR = 3;
+  MEMBER_ROLE_DONOR = 4;
+  MEMBER_ROLE_VOLUNTEER = 5;
 }
 
 enum CommunicationMethod {
@@ -46,6 +48,11 @@ enum CommunicationMethod {
 // Unordered set of unique communication methods.
 message PreferredCommunications {
   repeated CommunicationMethod values = 1;
+}
+
+// Unordered set of unique member roles.
+message MemberRoles {
+  repeated MemberRole values = 1;
 }
 
 // Unordered set of unique non-primary emails.
@@ -71,8 +78,8 @@ message Member {
   optional string instagram_username = 11;
   optional string career = 12;
   optional string industry = 13;
-  reserved 14;
-  optional MemberRole role = 15;
+  reserved 14, 15;
+  reserved "role";
   optional string school = 16;
   optional string grad_date = 17;
   // Unset when the member has no stored preferences; never returned as an
@@ -81,6 +88,9 @@ message Member {
   // Unset when the member has no secondary emails; never returned as an
   // empty `emails` list.
   optional SecondaryEmails secondary_emails = 19;
+  // Unset when the member has no roles; never returned as an empty `values`
+  // list.
+  optional MemberRoles roles = 20;
 }
 
 message GetMemberRequest {

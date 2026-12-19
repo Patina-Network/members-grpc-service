@@ -5,12 +5,20 @@ use sqlx::PgPool;
 
 use crate::domain::members::{
     AutocompleteField, CommunicationMethod, CreateMember, Member, MemberIdentifier, MemberRole,
-    MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_preferences,
+    MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_set,
 };
 
 const SEARCH_FILTER: &str = r#"
     "archivedAt" IS NULL
-    AND (cardinality($2::"MemberRole"[]) = 0 OR role = ANY($2))
+    AND (
+        cardinality($2::"MemberRole"[]) = 0
+        OR EXISTS (
+            SELECT 1
+            FROM "MemberRoles"
+            WHERE "MemberRoles"."memberId" = "Member".id
+                AND "MemberRoles".role = ANY($2)
+        )
+    )
     AND (
         $1 = ''
         OR id::text = $1
@@ -48,7 +56,6 @@ struct MemberRow {
     career: Option<String>,
     industry: Option<String>,
     profile: Option<String>,
-    role: Option<MemberRole>,
     school: Option<String>,
     grad_date: Option<String>,
     updated_at: chrono::DateTime<Utc>,
@@ -71,11 +78,11 @@ impl From<MemberRow> for Member {
             career: row.career,
             industry: row.industry,
             profile: row.profile,
-            role: row.role,
             school: row.school,
             grad_date: row.grad_date,
             updated_at: row.updated_at,
             archived_at: row.archived_at,
+            roles: vec![],
             preferred_communications: vec![],
             secondary_emails: vec![],
         }
@@ -183,7 +190,6 @@ impl PgMembersRepository {
                 career,
                 industry,
                 profile,
-                role,
                 school,
                 grad_date,
                 "updatedAt" AS updated_at,
@@ -258,6 +264,59 @@ impl PgMembersRepository {
     {
         Ok(self
             .load_preferences(&[member_id], executor)
+            .await?
+            .remove(&member_id)
+            .unwrap_or_default())
+    }
+
+    /// Batch-loads stored roles for `member_ids`, keyed by member id.
+    /// Members without roles are absent from the map.
+    async fn load_roles<'e, E>(
+        &self,
+        member_ids: &[i32],
+        executor: E,
+    ) -> Result<HashMap<i32, Vec<MemberRole>>, sqlx::Error>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
+        let mut roles = HashMap::<i32, Vec<MemberRole>>::new();
+        if member_ids.is_empty() {
+            return Ok(roles);
+        }
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                "memberId" AS member_id,
+                role AS "role: MemberRole"
+            FROM
+                "MemberRoles"
+            WHERE
+                "memberId" = ANY($1)
+            ORDER BY
+                "memberId",
+                role
+            "#,
+            member_ids,
+        )
+        .fetch_all(executor)
+        .await?;
+        for row in rows {
+            roles.entry(row.member_id).or_default().push(row.role);
+        }
+        Ok(roles)
+    }
+
+    /// Loads stored roles for a single member.
+    async fn load_member_roles<'e, E>(
+        &self,
+        member_id: i32,
+        executor: E,
+    ) -> Result<Vec<MemberRole>, sqlx::Error>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
+        Ok(self
+            .load_roles(&[member_id], executor)
             .await?
             .remove(&member_id)
             .unwrap_or_default())
@@ -396,6 +455,39 @@ impl PgMembersRepository {
         Ok(())
     }
 
+    async fn replace_roles(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        member_id: i32,
+        values: &[MemberRole],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r#"
+            DELETE FROM
+                "MemberRoles"
+            WHERE
+                "memberId" = $1
+            "#,
+            member_id
+        )
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query!(
+            r#"
+            INSERT INTO "MemberRoles"
+                ("memberId", role)
+            SELECT
+                $1,
+                unnest($2::"MemberRole"[])
+            "#,
+            member_id,
+            values as &[MemberRole],
+        )
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+
     async fn lock_member(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -418,7 +510,6 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
-                role AS "role: MemberRole",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             FROM
@@ -434,6 +525,7 @@ impl PgMembersRepository {
         .into();
         member.preferred_communications =
             self.load_member_preferences(member.id, &mut **tx).await?;
+        member.roles = self.load_member_roles(member.id, &mut **tx).await?;
         (member.email, member.secondary_emails) =
             self.load_member_emails(member.id, &mut **tx).await?;
         Ok(member)
@@ -461,10 +553,9 @@ impl PgMembersRepository {
                 career = $9,
                 industry = $10,
                 profile = $11,
-                role = $12,
-                "updatedAt" = $13,
-                school = $14,
-                grad_date = $15
+                "updatedAt" = $12,
+                school = $13,
+                grad_date = $14
             WHERE
                 id = $1
             RETURNING
@@ -481,7 +572,6 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
-                role AS "role: MemberRole",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -496,7 +586,6 @@ impl PgMembersRepository {
             after.career,
             after.industry,
             after.profile,
-            after.role as Option<MemberRole>,
             Utc::now(),
             after.school,
             after.grad_date
@@ -507,6 +596,9 @@ impl PgMembersRepository {
         if after.preferred_communications != before.preferred_communications {
             self.replace_preferences(tx, before.id, &after.preferred_communications)
                 .await?;
+        }
+        if after.roles != before.roles {
+            self.replace_roles(tx, before.id, &after.roles).await?;
         }
 
         // UNIQUE(email) forces this order: drop old secondaries, swap the primary,
@@ -550,6 +642,7 @@ impl PgMembersRepository {
 
         Ok(Member {
             email: after.email,
+            roles: after.roles,
             preferred_communications: after.preferred_communications,
             secondary_emails: after.secondary_emails,
             ..row
@@ -582,7 +675,6 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
-                role AS "role: MemberRole",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -613,7 +705,6 @@ impl PgMembersRepository {
                     school,
                     grad_date,
                     profile,
-                    role AS "role: MemberRole",
                     "updatedAt" AS updated_at,
                     "archivedAt" AS archived_at
                 FROM
@@ -631,6 +722,7 @@ impl PgMembersRepository {
         let mut member: Member = row.into();
         member.preferred_communications =
             self.load_member_preferences(member.id, &self.pool).await?;
+        member.roles = self.load_member_roles(member.id, &self.pool).await?;
         (member.email, member.secondary_emails) =
             self.load_member_emails(member.id, &self.pool).await?;
         Ok((member, changed))
@@ -658,7 +750,6 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
-                        role AS "role: MemberRole",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -689,7 +780,6 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
-                        role AS "role: MemberRole",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -728,7 +818,6 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
-                        role AS "role: MemberRole",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -746,6 +835,7 @@ impl MembersRepository for PgMembersRepository {
         if let Some(member) = &mut member {
             member.preferred_communications =
                 self.load_member_preferences(member.id, &self.pool).await?;
+            member.roles = self.load_member_roles(member.id, &self.pool).await?;
             (member.email, member.secondary_emails) =
                 self.load_member_emails(member.id, &self.pool).await?;
         }
@@ -775,7 +865,6 @@ impl MembersRepository for PgMembersRepository {
                 school,
                 grad_date,
                 profile,
-                role AS "role: MemberRole",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             FROM
@@ -797,9 +886,11 @@ impl MembersRepository for PgMembersRepository {
         let mut members: Vec<Member> = rows.into_iter().map(Into::into).collect();
         let ids: Vec<i32> = members.iter().map(|member| member.id).collect();
         let mut preferences = self.load_preferences(&ids, &self.pool).await?;
+        let mut roles = self.load_roles(&ids, &self.pool).await?;
         let mut emails = self.load_emails(&ids, &self.pool).await?;
         for member in &mut members {
             member.preferred_communications = preferences.remove(&member.id).unwrap_or_default();
+            member.roles = roles.remove(&member.id).unwrap_or_default();
             (member.email, member.secondary_emails) = emails.remove(&member.id).unwrap_or_default();
         }
         Ok(members)
@@ -814,9 +905,11 @@ impl MembersRepository for PgMembersRepository {
 
         let ids: Vec<i32> = members.iter().map(|member| member.id).collect();
         let mut preferences = self.load_preferences(&ids, &self.pool).await?;
+        let mut roles = self.load_roles(&ids, &self.pool).await?;
         let mut emails = self.load_emails(&ids, &self.pool).await?;
         for member in &mut members {
             member.preferred_communications = preferences.remove(&member.id).unwrap_or_default();
+            member.roles = roles.remove(&member.id).unwrap_or_default();
             (member.email, member.secondary_emails) = emails.remove(&member.id).unwrap_or_default();
         }
 
@@ -832,7 +925,8 @@ impl MembersRepository for PgMembersRepository {
     async fn create_member(&self, input: CreateMember) -> Result<Member, sqlx::Error> {
         let now = Utc::now();
         let mut tx = self.pool.begin().await?;
-        let preferences = normalize_preferences(input.preferred_communications.unwrap_or_default());
+        let preferences = normalize_set(input.preferred_communications.unwrap_or_default());
+        let roles = normalize_set(input.roles.unwrap_or_default());
         let secondary_emails = input.secondary_emails.unwrap_or_default();
 
         let mut member: Member = sqlx::query_as!(
@@ -840,9 +934,9 @@ impl MembersRepository for PgMembersRepository {
             r#"
             INSERT INTO "Member"
                 ("firstName", "lastName", "joinedAt", "discordId", "discordUsername",
-                 "linkedinUsername", "instagramUsername", career, industry, profile, role, "updatedAt", school, grad_date)
+                 "linkedinUsername", "instagramUsername", career, industry, profile, "updatedAt", school, grad_date)
             VALUES
-                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             RETURNING
                 id,
                 "firstName" AS first_name,
@@ -857,7 +951,6 @@ impl MembersRepository for PgMembersRepository {
                 school,
                 grad_date,
                 profile,
-                role AS "role: MemberRole",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -871,7 +964,6 @@ impl MembersRepository for PgMembersRepository {
             input.career,
             input.industry,
             input.profile,
-            input.role as Option<MemberRole>,
             now,
             input.school,
             input.grad_date
@@ -884,6 +976,10 @@ impl MembersRepository for PgMembersRepository {
                 .await?;
         }
         member.preferred_communications = preferences;
+        if !roles.is_empty() {
+            self.replace_roles(&mut tx, member.id, &roles).await?;
+        }
+        member.roles = roles;
         self.insert_primary_email(&mut tx, member.id, &input.email)
             .await?;
         member.email = input.email;
@@ -1131,7 +1227,7 @@ pub mod fake {
                     .into_iter()
                     .filter(|m| {
                         let role_matches = search.roles.is_empty()
-                            || m.role.is_some_and(|role| search.roles.contains(&role));
+                            || m.roles.iter().any(|role| search.roles.contains(role));
                         let text_matches = search.query.is_empty()
                             || m.id.to_string() == search.query
                             || [
@@ -1191,8 +1287,8 @@ pub mod fake {
                     school: input.school,
                     grad_date: input.grad_date,
                     profile: input.profile,
-                    role: input.role,
-                    preferred_communications: normalize_preferences(
+                    roles: normalize_set(input.roles.unwrap_or_default()),
+                    preferred_communications: normalize_set(
                         input.preferred_communications.unwrap_or_default(),
                     ),
                     updated_at: DateTime::UNIX_EPOCH,

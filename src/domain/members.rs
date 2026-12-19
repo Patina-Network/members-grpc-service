@@ -3,12 +3,14 @@ mod diff;
 
 use chrono::{DateTime, Utc};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
 #[sqlx(type_name = "\"MemberRole\"", rename_all = "lowercase")]
 pub enum MemberRole {
     Board,
     Mentee,
     Mentor,
+    Donor,
+    Volunteer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
@@ -21,8 +23,9 @@ pub enum CommunicationMethod {
     LinkedIn,
 }
 
-/// Canonical ordering makes preference equality independent of request order.
-pub fn normalize_preferences(mut values: Vec<CommunicationMethod>) -> Vec<CommunicationMethod> {
+/// Canonical ordering makes set equality (preferences, roles) independent of
+/// request order.
+pub fn normalize_set<T: Ord>(mut values: Vec<T>) -> Vec<T> {
     values.sort_unstable();
     values.dedup();
     values
@@ -44,7 +47,7 @@ pub struct Member {
     pub school: Option<String>,
     pub grad_date: Option<String>,
     pub profile: Option<String>,
-    pub role: Option<MemberRole>,
+    pub roles: Vec<MemberRole>,
     pub preferred_communications: Vec<CommunicationMethod>,
     pub secondary_emails: Vec<String>,
     pub updated_at: DateTime<Utc>,
@@ -79,7 +82,7 @@ pub struct CreateMember {
     pub school: Option<String>,
     pub grad_date: Option<String>,
     pub profile: Option<String>,
-    pub role: Option<MemberRole>,
+    pub roles: Option<Vec<MemberRole>>,
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     pub secondary_emails: Option<Vec<String>>,
 }
@@ -106,8 +109,8 @@ pub struct UpdateMember {
     pub grad_date: Option<Option<String>>,
     /// `None` = dont change, `Some(None)` clears it
     pub profile: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
-    pub role: Option<Option<MemberRole>>,
+    /// None = unchanged; Some(empty) clears all roles.
+    pub roles: Option<Vec<MemberRole>>,
     /// None = unchanged; Some(empty) clears all preferences.
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     /// None = unchanged; Some(empty) clears all secondary emails.
@@ -153,7 +156,7 @@ impl UpsertWrite {
             school: member.school.map(Some),
             grad_date: member.grad_date.map(Some),
             profile: member.profile.map(Some),
-            role: member.role.map(Some),
+            roles: member.roles,
             preferred_communications: member.preferred_communications,
             secondary_emails: member.secondary_emails,
         })
@@ -230,7 +233,7 @@ mod tests {
             school: None,
             grad_date: None,
             profile: None,
-            role: None,
+            roles: None,
             preferred_communications: None,
             secondary_emails: None,
         }
@@ -260,7 +263,7 @@ mod tests {
                 school: None,
                 grad_date: None,
                 profile: None,
-                role: None,
+                roles: None,
                 preferred_communications: None,
                 secondary_emails: None,
             }) if email == "a@example.org" && first_name == "First" && last_name == "Last"

@@ -1,4 +1,4 @@
-use super::{Member, UpdateMember, normalize_preferences};
+use super::{Member, UpdateMember, normalize_set};
 
 fn set<T>(field: &mut T, value: Option<T>) {
     if let Some(value) = value {
@@ -20,10 +20,10 @@ impl UpdateMember {
         set(&mut after.school, self.school);
         set(&mut after.grad_date, self.grad_date);
         set(&mut after.profile, self.profile);
-        set(&mut after.role, self.role);
+        set(&mut after.roles, self.roles.map(normalize_set));
         set(
             &mut after.preferred_communications,
-            self.preferred_communications.map(normalize_preferences),
+            self.preferred_communications.map(normalize_set),
         );
 
         let discord_touched = self.discord_id.is_some() || self.discord_username.is_some();
@@ -78,7 +78,7 @@ mod tests {
             school: None,
             grad_date: None,
             profile: None,
-            role: None,
+            roles: vec![],
             preferred_communications: vec![],
             secondary_emails: vec![],
             updated_at: DateTime::UNIX_EPOCH,
@@ -105,7 +105,7 @@ mod tests {
             school: None,
             grad_date: None,
             profile: None,
-            role: None,
+            roles: None,
             preferred_communications: None,
             secondary_emails: None,
         }
@@ -196,13 +196,13 @@ mod tests {
         before.linkedin_username = Some("old".into());
         before.career = Some("Engineer".into());
         before.profile = Some("notes".into());
-        before.role = Some(MemberRole::Mentee);
+        before.roles = vec![MemberRole::Mentee, MemberRole::Donor];
 
         let after = UpdateMember {
             linkedin_username: Some(None),
             instagram_username: Some(Some("insta".into())),
             profile: Some(Some("new notes".into())),
-            role: Some(None),
+            roles: Some(vec![]),
             ..update(None, None)
         }
         .apply(&before)
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(after.instagram_username.as_deref(), Some("insta"));
         assert_eq!(after.career.as_deref(), Some("Engineer"));
         assert_eq!(after.profile.as_deref(), Some("new notes"));
-        assert_eq!(after.role, None);
+        assert_eq!(after.roles, []);
     }
 
     #[test]
@@ -278,7 +278,11 @@ mod tests {
             school: Some(Some("School".into())),
             grad_date: Some(Some("2030".into())),
             profile: Some(Some("bio".into())),
-            role: Some(Some(MemberRole::Mentor)),
+            roles: Some(vec![
+                MemberRole::Donor,
+                MemberRole::Mentor,
+                MemberRole::Donor,
+            ]),
             preferred_communications: Some(vec![
                 CommunicationMethod::LinkedIn,
                 CommunicationMethod::Email,
@@ -306,7 +310,7 @@ mod tests {
                 school: Some("School".into()),
                 grad_date: Some("2030".into()),
                 profile: Some("bio".into()),
-                role: Some(MemberRole::Mentor),
+                roles: vec![MemberRole::Mentor, MemberRole::Donor],
                 preferred_communications: vec![
                     CommunicationMethod::Email,
                     CommunicationMethod::LinkedIn,

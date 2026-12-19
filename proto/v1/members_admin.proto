@@ -44,7 +44,8 @@ message SensitiveMember {
   optional string career = 12;
   optional string industry = 13;
   optional string profile = 14;
-  optional members.MemberRole role = 15;
+  reserved 15;
+  reserved "role";
   optional string school = 16;
   optional string grad_date = 17;
   // Unset when the member has no stored preferences; never returned as an
@@ -53,6 +54,9 @@ message SensitiveMember {
   // Unset when the member has no secondary emails; never returned as an
   // empty `emails` list.
   optional members.SecondaryEmails secondary_emails = 19;
+  // Unset when the member has no roles; never returned as an empty `values`
+  // list.
+  optional members.MemberRoles roles = 20;
 }
 
 message GetSensitiveMemberResponse { SensitiveMember member = 1; }
@@ -77,13 +81,16 @@ message CreateMemberRequest {
   optional string career = 9;
   optional string industry = 10;
   optional string profile = 11;
-  optional members.MemberRole role = 12;
+  reserved 12;
+  reserved "role";
   optional string school = 13;
   optional string grad_date = 14;
   // Unset or empty `values` = no preferences stored.
   optional members.PreferredCommunications preferred_communications = 15;
   // Unset or empty `emails` = no secondary emails stored.
   optional members.SecondaryEmails secondary_emails = 16;
+  // Unset or empty `values` = no roles stored.
+  optional members.MemberRoles roles = 17;
 }
 
 message CreateMemberResponse { SensitiveMember member = 1; }
@@ -108,8 +115,8 @@ message UpdateMemberRequest {
   optional string industry = 11;
   // unset = dont change, "" clears it
   optional string profile = 12;
-  // unset = dont change, MEMBER_ROLE_UNSPECIFIED clears it
-  optional members.MemberRole role = 13;
+  reserved 13;
+  reserved "role";
   // Unset keeps the value; all text, including empty strings, is stored verbatim.
   optional string school = 14;
   optional string grad_date = 15;
@@ -117,6 +124,8 @@ message UpdateMemberRequest {
   optional members.PreferredCommunications preferred_communications = 16;
   // Absent = unchanged; present with empty emails = clear; otherwise replace.
   optional members.SecondaryEmails secondary_emails = 17;
+  // Absent = unchanged; present with empty values = clear; otherwise replace.
+  optional members.MemberRoles roles = 18;
 }
 
 message UpdateMemberResponse { SensitiveMember member = 1; }

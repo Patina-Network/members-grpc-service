@@ -1,5 +1,5 @@
-ALTER TYPE "MemberRole" ADD VALUE 'donor';
-ALTER TYPE "MemberRole" ADD VALUE 'volunteer';
+ALTER TYPE "MemberRole" ADD VALUE IF NOT EXISTS 'donor';
+ALTER TYPE "MemberRole" ADD VALUE IF NOT EXISTS 'volunteer';
 
 CREATE TABLE "MemberRoles" (
     "memberId" INTEGER NOT NULL REFERENCES "Member" (id) ON DELETE CASCADE,

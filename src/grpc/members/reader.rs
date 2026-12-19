@@ -142,6 +142,8 @@ impl From<StoredRole> for i32 {
             StoredRole::Mentor => ProtoRole::Mentor,
             StoredRole::Donor => ProtoRole::Donor,
             StoredRole::Volunteer => ProtoRole::Volunteer,
+            StoredRole::Googler => ProtoRole::Googler,
+            StoredRole::RecruitmentLead => ProtoRole::RecruitmentLead,
         };
         role as i32
     }

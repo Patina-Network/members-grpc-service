@@ -192,6 +192,8 @@ fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
             Ok(MemberRole::Mentee) => StoredRole::Mentee,
             Ok(MemberRole::Donor) => StoredRole::Donor,
             Ok(MemberRole::Volunteer) => StoredRole::Volunteer,
+            Ok(MemberRole::Googler) => StoredRole::Googler,
+            Ok(MemberRole::RecruitmentLead) => StoredRole::RecruitmentLead,
             _ => return Err(Status::invalid_argument("invalid member role")),
         };
         if !roles.contains(&role) {
@@ -656,6 +658,40 @@ mod tests {
                 .await
                 .unwrap()
                 .into_inner();
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn googler_and_recruitment_lead_filters_combine_with_other_tags() {
+        let mut rows: Vec<_> = (1..=5).map(stored).collect();
+        rows[0].roles = vec![StoredRole::Googler];
+        rows[1].roles = vec![StoredRole::RecruitmentLead, StoredRole::Mentor];
+        rows[3].roles = vec![StoredRole::Donor];
+        rows[4].roles = vec![StoredRole::Googler, StoredRole::RecruitmentLead];
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        for (roles, expected) in [
+            (vec![MemberRole::Googler], vec![5, 1]),
+            (vec![MemberRole::RecruitmentLead], vec![5, 2]),
+            (
+                vec![MemberRole::Googler, MemberRole::RecruitmentLead],
+                vec![5, 2, 1],
+            ),
+            (vec![MemberRole::Googler, MemberRole::Donor], vec![5, 4, 1]),
+            (vec![MemberRole::Mentor], vec![2]),
+        ] {
+            let response = service
+                .list_members(Request::new(ListMembersRequest {
+                    roles: roles.into_iter().map(|role| role as i32).collect(),
+                    page: 1,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+
             let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
             assert_eq!(ids, expected);
         }

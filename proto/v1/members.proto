@@ -34,6 +34,8 @@ enum MemberRole {
   MEMBER_ROLE_MENTOR = 3;
   MEMBER_ROLE_DONOR = 4;
   MEMBER_ROLE_VOLUNTEER = 5;
+  MEMBER_ROLE_GOOGLER = 6;
+  MEMBER_ROLE_RECRUITMENT_LEAD = 7;
 }
 
 enum CommunicationMethod {

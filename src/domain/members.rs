@@ -4,13 +4,15 @@ mod diff;
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
-#[sqlx(type_name = "\"MemberRole\"", rename_all = "lowercase")]
+#[sqlx(type_name = "\"MemberRole\"", rename_all = "snake_case")]
 pub enum MemberRole {
     Board,
     Mentee,
     Mentor,
     Donor,
     Volunteer,
+    Googler,
+    RecruitmentLead,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]

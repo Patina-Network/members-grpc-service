@@ -213,8 +213,6 @@ impl PgMembersRepository {
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
-    /// Batch-loads stored preferences for `member_ids`, keyed by member id.
-    /// Members without preferences are absent from the map.
     async fn load_preferences<'e, E>(
         &self,
         member_ids: &[i32],
@@ -253,7 +251,6 @@ impl PgMembersRepository {
         Ok(preferences)
     }
 
-    /// Loads stored preferences for a single member.
     async fn load_member_preferences<'e, E>(
         &self,
         member_id: i32,
@@ -269,8 +266,6 @@ impl PgMembersRepository {
             .unwrap_or_default())
     }
 
-    /// Batch-loads stored roles for `member_ids`, keyed by member id.
-    /// Members without roles are absent from the map.
     async fn load_roles<'e, E>(
         &self,
         member_ids: &[i32],
@@ -306,7 +301,6 @@ impl PgMembersRepository {
         Ok(roles)
     }
 
-    /// Loads stored roles for a single member.
     async fn load_member_roles<'e, E>(
         &self,
         member_id: i32,
@@ -322,8 +316,6 @@ impl PgMembersRepository {
             .unwrap_or_default())
     }
 
-    /// Batch-loads `(primary, secondaries)` emails for `member_ids`, keyed by
-    /// member id. Members without any email are absent from the map.
     async fn load_emails<'e, E>(
         &self,
         member_ids: &[i32],
@@ -362,7 +354,6 @@ impl PgMembersRepository {
         Ok(emails)
     }
 
-    /// Loads `(primary, secondaries)` emails for a single member.
     async fn load_member_emails<'e, E>(
         &self,
         member_id: i32,
@@ -601,9 +592,6 @@ impl PgMembersRepository {
             self.replace_roles(tx, before.id, &after.roles).await?;
         }
 
-        // UNIQUE(email) forces this order: drop old secondaries, swap the primary,
-        // then insert new secondaries. Covers promoting a secondary to primary and
-        // demoting the primary to a secondary in one request.
         let secondaries_changed = after.secondary_emails != before.secondary_emails;
         if secondaries_changed {
             sqlx::query!(

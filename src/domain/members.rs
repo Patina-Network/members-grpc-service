@@ -23,8 +23,6 @@ pub enum CommunicationMethod {
     LinkedIn,
 }
 
-/// Canonical ordering makes set equality (preferences, roles) independent of
-/// request order.
 pub fn normalize_set<T: Ord>(mut values: Vec<T>) -> Vec<T> {
     values.sort_unstable();
     values.dedup();
@@ -93,27 +91,17 @@ pub struct UpdateMember {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
     pub joined_at: Option<DateTime<Utc>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub discord_id: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub discord_username: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub linkedin_username: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub instagram_username: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub career: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub industry: Option<Option<String>>,
     pub school: Option<Option<String>>,
     pub grad_date: Option<Option<String>>,
-    /// `None` = dont change, `Some(None)` clears it
     pub profile: Option<Option<String>>,
-    /// None = unchanged; Some(empty) clears all roles.
     pub roles: Option<Vec<MemberRole>>,
-    /// None = unchanged; Some(empty) clears all preferences.
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
-    /// None = unchanged; Some(empty) clears all secondary emails.
     pub secondary_emails: Option<Vec<String>>,
 }
 

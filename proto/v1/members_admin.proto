@@ -48,14 +48,8 @@ message SensitiveMember {
   reserved "role";
   optional string school = 16;
   optional string grad_date = 17;
-  // Unset when the member has no stored preferences; never returned as an
-  // empty `values` list.
   optional members.PreferredCommunications preferred_communications = 18;
-  // Unset when the member has no secondary emails; never returned as an
-  // empty `emails` list.
   optional members.SecondaryEmails secondary_emails = 19;
-  // Unset when the member has no roles; never returned as an empty `values`
-  // list.
   optional members.MemberRoles roles = 20;
 }
 
@@ -85,11 +79,8 @@ message CreateMemberRequest {
   reserved "role";
   optional string school = 13;
   optional string grad_date = 14;
-  // Unset or empty `values` = no preferences stored.
   optional members.PreferredCommunications preferred_communications = 15;
-  // Unset or empty `emails` = no secondary emails stored.
   optional members.SecondaryEmails secondary_emails = 16;
-  // Unset or empty `values` = no roles stored.
   optional members.MemberRoles roles = 17;
 }
 
@@ -120,11 +111,8 @@ message UpdateMemberRequest {
   // Unset keeps the value; all text, including empty strings, is stored verbatim.
   optional string school = 14;
   optional string grad_date = 15;
-  // Absent = unchanged; present with empty values = clear; otherwise replace.
   optional members.PreferredCommunications preferred_communications = 16;
-  // Absent = unchanged; present with empty emails = clear; otherwise replace.
   optional members.SecondaryEmails secondary_emails = 17;
-  // Absent = unchanged; present with empty values = clear; otherwise replace.
   optional members.MemberRoles roles = 18;
 }
 

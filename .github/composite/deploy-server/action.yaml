@@ -20,4 +20,4 @@ runs:
   steps:
     - name: Update k8s-manifests
       shell: bash
-      run: bun run .github/scripts/src/deploy-server --environment "${{ inputs.ENVIRONMENT }}" --releaseTag "${{ inputs.RELEASE_TAG }}" --sha "${{ inputs.SHA }}"
+      run: bun run .ci/scripts/src/deploy-server --environment "${{ inputs.ENVIRONMENT }}" --releaseTag "${{ inputs.RELEASE_TAG }}" --sha "${{ inputs.SHA }}"

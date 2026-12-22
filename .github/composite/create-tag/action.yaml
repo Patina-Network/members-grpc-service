@@ -7,4 +7,4 @@ runs:
     - name: Create new tag
       shell: bash
       id: build-image
-      run: bun run .github/scripts/src/create-tag
+      run: bun run .ci/scripts/src/create-tag

@@ -23,8 +23,9 @@ jobs:
       - name: Setup Pipeline
         uses: tahminator/pipeline/actions/setup@aa4f2ffcca89a9dcad96c1eac1e57b5a533f8c26 # 1.0.100
         with:
+          GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
 
       - name: Post available PR commands
-        run: bun run .github/scripts/src/help-message --prId=${{ github.event.pull_request.number }}
+        run: bun run .ci/scripts/src/help-message --prId=${{ github.event.pull_request.number }}

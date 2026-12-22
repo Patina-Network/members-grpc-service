@@ -18,7 +18,7 @@ use crate::{
     metrics::{BulkOperationKind, BulkOperationOutcome, record_bulk_member_operation},
     proto::members::{
         CommunicationMethod as ProtoMethod, GetMemberRequest, ListMembersRequest,
-        MemberRole as ProtoRole, PreferredCommunications,
+        MemberRole as ProtoRole, MemberRoles, PreferredCommunications,
         admin::{
             ArchiveMemberRequest, ArchiveMemberResponse, BulkMemberOperationsRequest,
             BulkMemberOperationsResponse, CreateMemberRequest, CreateMemberResponse,
@@ -206,14 +206,19 @@ fn parse_preferences(input: PreferredCommunications) -> Result<Vec<Communication
         .collect()
 }
 
-fn parse_role(role: i32) -> Result<Option<MemberRole>, Status> {
-    match ProtoRole::try_from(role) {
-        Ok(ProtoRole::Unspecified) => Ok(None),
-        Ok(ProtoRole::Board) => Ok(Some(MemberRole::Board)),
-        Ok(ProtoRole::Mentee) => Ok(Some(MemberRole::Mentee)),
-        Ok(ProtoRole::Mentor) => Ok(Some(MemberRole::Mentor)),
-        Err(_) => Err(Status::invalid_argument("role is invalid")),
-    }
+fn parse_roles(input: MemberRoles) -> Result<Vec<MemberRole>, Status> {
+    input
+        .values
+        .into_iter()
+        .map(|value| match ProtoRole::try_from(value) {
+            Ok(ProtoRole::Board) => Ok(MemberRole::Board),
+            Ok(ProtoRole::Mentee) => Ok(MemberRole::Mentee),
+            Ok(ProtoRole::Mentor) => Ok(MemberRole::Mentor),
+            Ok(ProtoRole::Donor) => Ok(MemberRole::Donor),
+            Ok(ProtoRole::Volunteer) => Ok(MemberRole::Volunteer),
+            _ => Err(Status::invalid_argument("roles contains an invalid role")),
+        })
+        .collect()
 }
 
 impl TryFrom<CreateMemberRequest> for CreateMember {
@@ -273,7 +278,7 @@ impl TryFrom<CreateMemberRequest> for CreateMember {
             school: input.school,
             grad_date: input.grad_date,
             profile: input.profile,
-            role: input.role.map(parse_role).transpose()?.flatten(),
+            roles: input.roles.map(parse_roles).transpose()?,
             preferred_communications: input
                 .preferred_communications
                 .map(parse_preferences)
@@ -315,7 +320,7 @@ impl TryFrom<UpdateMemberRequest> for UpdateMember {
         let career = clearable(input.career, |value| required(value, "career"))?;
         let industry = clearable(input.industry, |value| required(value, "industry"))?;
         let profile = clearable(input.profile, |value| required(value, "profile"))?;
-        let role = input.role.map(parse_role).transpose()?;
+        let roles = input.roles.map(parse_roles).transpose()?;
         let secondary_emails = input
             .secondary_emails
             .map(|list| clean_secondary_emails(list.emails))
@@ -336,7 +341,7 @@ impl TryFrom<UpdateMemberRequest> for UpdateMember {
             school: input.school.map(Some),
             grad_date: input.grad_date.map(Some),
             profile,
-            role,
+            roles,
             preferred_communications: input
                 .preferred_communications
                 .map(parse_preferences)
@@ -1066,59 +1071,81 @@ mod tests {
         );
     }
 
+    fn role_values(values: &[ProtoRole]) -> Option<MemberRoles> {
+        Some(MemberRoles {
+            values: values.iter().map(|role| *role as i32).collect(),
+        })
+    }
+
     #[test]
-    fn role_can_be_omitted_set_or_cleared() {
-        use crate::domain::members::MemberRole;
-        use crate::proto::members::MemberRole as ProtoRole;
-
+    fn roles_can_be_omitted_set_combined_or_cleared() {
         let created = CreateMember::try_from(input("a@example.org")).unwrap();
-        assert_eq!(created.role, None);
+        assert_eq!(created.roles, None);
 
         let created = CreateMember::try_from(CreateMemberRequest {
-            role: Some(ProtoRole::Mentee as i32),
+            roles: role_values(&[ProtoRole::Mentor, ProtoRole::Donor]),
             ..input("a@example.org")
         })
         .unwrap();
-        assert_eq!(created.role, Some(MemberRole::Mentee));
-
-        let created = CreateMember::try_from(CreateMemberRequest {
-            role: Some(ProtoRole::Unspecified as i32),
-            ..input("a@example.org")
-        })
-        .unwrap();
-        assert_eq!(created.role, None);
-
-        let Err(error) = CreateMember::try_from(CreateMemberRequest {
-            role: Some(99),
-            ..input("a@example.org")
-        }) else {
-            panic!("expected an invalid role to be rejected");
-        };
-        assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.message(), "role is invalid");
+        assert_eq!(
+            created.roles,
+            Some(vec![MemberRole::Mentor, MemberRole::Donor])
+        );
 
         let unchanged = UpdateMember::try_from(UpdateMemberRequest {
             member_id: 1,
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(unchanged.role, None);
+        assert_eq!(unchanged.roles, None);
 
         let cleared = UpdateMember::try_from(UpdateMemberRequest {
             member_id: 1,
-            role: Some(ProtoRole::Unspecified as i32),
+            roles: role_values(&[]),
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(cleared.role, Some(None));
+        assert_eq!(cleared.roles, Some(vec![]));
+    }
 
-        let set = UpdateMember::try_from(UpdateMemberRequest {
+    #[test]
+    fn admins_add_and_remove_roles_without_touching_the_others() {
+        let mut before = stored(1);
+        before.roles = vec![MemberRole::Mentor];
+
+        let added = UpdateMember::try_from(UpdateMemberRequest {
             member_id: 1,
-            role: Some(ProtoRole::Board as i32),
+            roles: role_values(&[ProtoRole::Volunteer, ProtoRole::Mentor, ProtoRole::Donor]),
             ..Default::default()
         })
+        .unwrap()
+        .apply(&before)
         .unwrap();
-        assert_eq!(set.role, Some(Some(MemberRole::Board)));
+        assert_eq!(
+            added.roles,
+            [MemberRole::Mentor, MemberRole::Donor, MemberRole::Volunteer]
+        );
+        assert_eq!(before.changed_fields(&added), ["roles"]);
+
+        let removed = UpdateMember::try_from(UpdateMemberRequest {
+            member_id: 1,
+            roles: role_values(&[ProtoRole::Mentor, ProtoRole::Volunteer]),
+            ..Default::default()
+        })
+        .unwrap()
+        .apply(&added)
+        .unwrap();
+        assert_eq!(removed.roles, [MemberRole::Mentor, MemberRole::Volunteer]);
+
+        let same_set = UpdateMember::try_from(UpdateMemberRequest {
+            member_id: 1,
+            roles: role_values(&[ProtoRole::Volunteer, ProtoRole::Mentor, ProtoRole::Mentor]),
+            ..Default::default()
+        })
+        .unwrap()
+        .apply(&removed)
+        .unwrap();
+        assert_eq!(same_set, removed);
     }
 
     #[test]
@@ -1127,60 +1154,72 @@ mod tests {
             (ProtoRole::Board, MemberRole::Board),
             (ProtoRole::Mentee, MemberRole::Mentee),
             (ProtoRole::Mentor, MemberRole::Mentor),
+            (ProtoRole::Donor, MemberRole::Donor),
+            (ProtoRole::Volunteer, MemberRole::Volunteer),
         ] {
             let created = CreateMember::try_from(CreateMemberRequest {
-                role: Some(proto.into()),
+                roles: role_values(&[proto]),
                 ..input("a@example.org")
             })
             .unwrap();
-            assert_eq!(created.role, Some(role));
+            assert_eq!(created.roles, Some(vec![role]));
 
             let UpsertWrite::Update(update) = UpsertWrite::new(created, Some(1)) else {
                 panic!("expected an update for an existing member");
             };
-            assert_eq!(update.role, Some(Some(role)));
+            assert_eq!(update.roles, Some(vec![role]));
 
             let before = stored(1);
             let after = UpdateMember::try_from(UpdateMemberRequest {
                 member_id: 1,
-                role: Some(proto.into()),
+                roles: role_values(&[proto]),
                 ..Default::default()
             })
             .unwrap()
             .apply(&before)
             .unwrap();
-            assert_eq!(after.role, Some(role));
-            assert_eq!(before.changed_fields(&after), ["role"]);
+            assert_eq!(after.roles, [role]);
             let public = crate::proto::members::Member::from(after.clone());
             let sensitive = SensitiveMember::from(after.clone());
-            assert_eq!(public.role, Some(proto.into()));
-            assert_eq!(sensitive.role, public.role);
+            assert_eq!(public.roles, role_values(&[proto]));
+            assert_eq!(sensitive.roles, public.roles);
 
-            for (requested, expected) in [(None, Some(role)), (Some(0), None)] {
-                let updated = UpdateMember::try_from(UpdateMemberRequest {
-                    member_id: 1,
-                    role: requested,
-                    ..Default::default()
-                })
-                .unwrap()
-                .apply(&after)
-                .unwrap();
-                assert_eq!(updated.role, expected);
-            }
+            let cleared = UpdateMember::try_from(UpdateMemberRequest {
+                member_id: 1,
+                roles: role_values(&[]),
+                ..Default::default()
+            })
+            .unwrap()
+            .apply(&after)
+            .unwrap();
+            assert!(cleared.roles.is_empty());
+            assert!(crate::proto::members::Member::from(cleared).roles.is_none());
         }
     }
 
     #[test]
-    fn updates_reject_unknown_roles() {
-        let Err(error) = UpdateMember::try_from(UpdateMemberRequest {
-            member_id: 1,
-            role: Some(99),
-            ..Default::default()
-        }) else {
-            panic!("expected an invalid role to be rejected");
-        };
-        assert_eq!(error.code(), Code::InvalidArgument);
-        assert_eq!(error.message(), "role is invalid");
+    fn writes_reject_unknown_or_unspecified_roles() {
+        for values in [vec![99], vec![ProtoRole::Unspecified as i32], vec![3, 99]] {
+            let Err(error) = CreateMember::try_from(CreateMemberRequest {
+                roles: Some(MemberRoles {
+                    values: values.clone(),
+                }),
+                ..input("a@example.org")
+            }) else {
+                panic!("expected {values:?} to be rejected on create");
+            };
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert_eq!(error.message(), "roles contains an invalid role");
+
+            let Err(error) = UpdateMember::try_from(UpdateMemberRequest {
+                member_id: 1,
+                roles: Some(MemberRoles { values }),
+                ..Default::default()
+            }) else {
+                panic!("expected an invalid role to be rejected on update");
+            };
+            assert_eq!(error.message(), "roles contains an invalid role");
+        }
     }
 
     #[test]
@@ -1425,7 +1464,7 @@ mod tests {
             school: Some("Example University".into()),
             grad_date: Some("Spring 2028".into()),
             profile: Some(format!("notes {id}")),
-            role: None,
+            roles: vec![],
             preferred_communications: vec![],
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: (id == 2).then_some(DateTime::UNIX_EPOCH),

@@ -190,6 +190,8 @@ fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
             Ok(MemberRole::Board) => StoredRole::Board,
             Ok(MemberRole::Mentor) => StoredRole::Mentor,
             Ok(MemberRole::Mentee) => StoredRole::Mentee,
+            Ok(MemberRole::Donor) => StoredRole::Donor,
+            Ok(MemberRole::Volunteer) => StoredRole::Volunteer,
             _ => return Err(Status::invalid_argument("invalid member role")),
         };
         if !roles.contains(&role) {
@@ -392,7 +394,7 @@ mod tests {
             school: Some("Example University".into()),
             grad_date: Some("Spring 2028".into()),
             profile: Some("admin notes".into()),
-            role: None,
+            roles: vec![],
             preferred_communications: vec![],
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: (id == 3).then_some(DateTime::UNIX_EPOCH),
@@ -474,7 +476,7 @@ mod tests {
         let mut rows: Vec<_> = (1..=30).map(stored).collect();
         for row in &mut rows {
             row.first_name = if row.id % 2 == 0 { "Alice" } else { "Bob" }.into();
-            row.role = Some(crate::domain::members::MemberRole::Mentor);
+            row.roles = vec![crate::domain::members::MemberRole::Mentor];
         }
         let service = MembersService::new(FakeMembersRepository::Stored(rows));
         let response = service
@@ -625,6 +627,79 @@ mod tests {
             assert_eq!(response.page, page);
             assert_eq!(response.members.len(), 10);
         }
+    }
+
+    #[tokio::test]
+    async fn donor_and_volunteer_filters_return_matching_members() {
+        let mut rows: Vec<_> = (1..=5).map(stored).collect();
+        rows[0].roles = vec![StoredRole::Donor];
+        rows[1].roles = vec![StoredRole::Volunteer];
+        rows[3].roles = vec![StoredRole::Mentor];
+        // A mentor who also donates matches both filters.
+        rows[4].roles = vec![StoredRole::Mentor, StoredRole::Donor];
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        for (roles, expected) in [
+            (vec![MemberRole::Donor], vec![5, 1]),
+            (vec![MemberRole::Volunteer], vec![2]),
+            (
+                vec![MemberRole::Donor, MemberRole::Volunteer],
+                vec![5, 2, 1],
+            ),
+        ] {
+            let response = service
+                .list_members(Request::new(ListMembersRequest {
+                    roles: roles.into_iter().map(|role| role as i32).collect(),
+                    page: 1,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn members_with_several_roles_match_each_role_once() {
+        let mut rows: Vec<_> = (1..=2).map(stored).collect();
+        rows[0].roles = vec![StoredRole::Mentor, StoredRole::Donor];
+        rows[1].roles = vec![StoredRole::Mentor];
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        for (roles, expected) in [
+            (vec![MemberRole::Mentor], vec![2, 1]),
+            (vec![MemberRole::Donor], vec![1]),
+            (vec![MemberRole::Mentor, MemberRole::Donor], vec![2, 1]),
+        ] {
+            let response = service
+                .list_members(Request::new(ListMembersRequest {
+                    roles: roles.into_iter().map(|role| role as i32).collect(),
+                    page: 1,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+            assert_eq!(response.matching_total, expected.len() as u64);
+        }
+
+        let response = service
+            .list_members(Request::new(ListMembersRequest {
+                roles: vec![MemberRole::Donor as i32],
+                page: 1,
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            response.members[0].roles.as_ref().unwrap().values,
+            [MemberRole::Mentor as i32, MemberRole::Donor as i32]
+        );
     }
 
     #[test]

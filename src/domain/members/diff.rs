@@ -25,7 +25,7 @@ impl Member {
             school,
             grad_date,
             profile,
-            role,
+            roles,
             preferred_communications,
             secondary_emails
         )
@@ -59,7 +59,7 @@ mod tests {
             school: Some("Example University".into()),
             grad_date: Some("Spring 2028".into()),
             profile: Some("notes 1".into()),
-            role: None,
+            roles: vec![],
             preferred_communications: vec![],
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: None,
@@ -119,7 +119,7 @@ mod tests {
             school: None,
             grad_date: None,
             profile: None,
-            role: Some(MemberRole::Board),
+            roles: vec![MemberRole::Board],
             preferred_communications: vec![CommunicationMethod::Email],
             secondary_emails: vec![],
         };
@@ -142,7 +142,7 @@ mod tests {
                 "school",
                 "grad_date",
                 "profile",
-                "role",
+                "roles",
                 "preferred_communications",
                 "secondary_emails",
             ]

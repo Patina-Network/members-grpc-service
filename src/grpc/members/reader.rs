@@ -14,8 +14,8 @@ use crate::{
     },
     proto::members::{
         CommunicationMethod as ProtoMethod, GetMemberRequest, ListMembersRequest, Member,
-        MemberRole as ProtoRole, PreferredCommunications, SecondaryEmails, admin::SensitiveMember,
-        get_member_request::Identifier,
+        MemberRole as ProtoRole, MemberRoles, PreferredCommunications, SecondaryEmails,
+        admin::SensitiveMember, get_member_request::Identifier,
     },
 };
 
@@ -105,6 +105,15 @@ fn preferences(values: Vec<StoredMethod>) -> Option<PreferredCommunications> {
     })
 }
 
+fn roles(values: Vec<StoredRole>) -> Option<MemberRoles> {
+    if values.is_empty() {
+        return None;
+    }
+    Some(MemberRoles {
+        values: values.into_iter().map(Into::into).collect(),
+    })
+}
+
 fn secondary_emails(emails: Vec<String>) -> Option<SecondaryEmails> {
     if emails.is_empty() {
         return None;
@@ -131,6 +140,8 @@ impl From<StoredRole> for i32 {
             StoredRole::Board => ProtoRole::Board,
             StoredRole::Mentee => ProtoRole::Mentee,
             StoredRole::Mentor => ProtoRole::Mentor,
+            StoredRole::Donor => ProtoRole::Donor,
+            StoredRole::Volunteer => ProtoRole::Volunteer,
         };
         role as i32
     }
@@ -154,7 +165,7 @@ impl From<BaseMember> for Member {
             industry: member.industry,
             school: member.school,
             grad_date: member.grad_date,
-            role: member.role.map(|r| r.into()),
+            roles: roles(member.roles),
             preferred_communications: preferences(member.preferred_communications),
             secondary_emails: secondary_emails(member.secondary_emails),
         }
@@ -180,7 +191,7 @@ impl From<BaseMember> for SensitiveMember {
             school: member.school,
             grad_date: member.grad_date,
             profile: member.profile,
-            role: member.role.map(Into::into),
+            roles: roles(member.roles),
             preferred_communications: preferences(member.preferred_communications),
             secondary_emails: secondary_emails(member.secondary_emails),
         }

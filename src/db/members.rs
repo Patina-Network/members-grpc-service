@@ -20,6 +20,26 @@ const SEARCH_FILTER: &str = r#"
         )
     )
     AND (
+        cardinality($3::text[]) = 0
+        OR lower(career) IN (SELECT lower(value) FROM unnest($3) AS filter(value))
+    )
+    AND (
+        cardinality($4::text[]) = 0
+        OR lower(company) IN (SELECT lower(value) FROM unnest($4) AS filter(value))
+    )
+    AND (
+        cardinality($5::text[]) = 0
+        OR lower(industry) IN (SELECT lower(value) FROM unnest($5) AS filter(value))
+    )
+    AND (
+        cardinality($6::text[]) = 0
+        OR lower(school) IN (SELECT lower(value) FROM unnest($6) AS filter(value))
+    )
+    AND (
+        cardinality($7::text[]) = 0
+        OR lower(grad_date) IN (SELECT lower(value) FROM unnest($7) AS filter(value))
+    )
+    AND (
         $1 = ''
         OR id::text = $1
         OR EXISTS (
@@ -54,6 +74,7 @@ struct MemberRow {
     linkedin_username: Option<String>,
     instagram_username: Option<String>,
     career: Option<String>,
+    company: Option<String>,
     industry: Option<String>,
     profile: Option<String>,
     school: Option<String>,
@@ -76,6 +97,7 @@ impl From<MemberRow> for Member {
             linkedin_username: row.linkedin_username,
             instagram_username: row.instagram_username,
             career: row.career,
+            company: row.company,
             industry: row.industry,
             profile: row.profile,
             school: row.school,
@@ -164,7 +186,12 @@ impl PgMembersRepository {
 
         let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(&search.query)
-            .bind(&search.roles)
+            .bind(&search.filters.roles)
+            .bind(&search.filters.careers)
+            .bind(&search.filters.companies)
+            .bind(&search.filters.industries)
+            .bind(&search.filters.schools)
+            .bind(&search.filters.grad_dates)
             .fetch_one(pool)
             .await?;
 
@@ -188,6 +215,7 @@ impl PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 profile,
                 school,
@@ -197,14 +225,19 @@ impl PgMembersRepository {
             FROM "Member"
             WHERE {SEARCH_FILTER}
             ORDER BY id DESC
-            LIMIT $3 OFFSET $4
+            LIMIT $8 OFFSET $9
             "#
         );
         let page_size = i64::from(search.page_size());
 
         let rows: Vec<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&search.query)
-            .bind(&search.roles)
+            .bind(&search.filters.roles)
+            .bind(&search.filters.careers)
+            .bind(&search.filters.companies)
+            .bind(&search.filters.industries)
+            .bind(&search.filters.schools)
+            .bind(&search.filters.grad_dates)
             .bind(page_size)
             .bind(i64::from(page - 1) * page_size)
             .fetch_all(pool)
@@ -497,6 +530,7 @@ impl PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 school,
                 grad_date,
@@ -546,7 +580,8 @@ impl PgMembersRepository {
                 profile = $11,
                 "updatedAt" = $12,
                 school = $13,
-                grad_date = $14
+                grad_date = $14,
+                company = $15
             WHERE
                 id = $1
             RETURNING
@@ -559,6 +594,7 @@ impl PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 school,
                 grad_date,
@@ -579,7 +615,8 @@ impl PgMembersRepository {
             after.profile,
             Utc::now(),
             after.school,
-            after.grad_date
+            after.grad_date,
+            after.company
         )
         .fetch_one(&mut **tx)
         .await?
@@ -659,6 +696,7 @@ impl PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 school,
                 grad_date,
@@ -689,6 +727,7 @@ impl PgMembersRepository {
                     "linkedinUsername" AS linkedin_username,
                     "instagramUsername" AS instagram_username,
                     career,
+                    company,
                     industry,
                     school,
                     grad_date,
@@ -734,6 +773,7 @@ impl MembersRepository for PgMembersRepository {
                         "linkedinUsername" AS linkedin_username,
                         "instagramUsername" AS instagram_username,
                         career,
+                        company,
                         industry,
                         school,
                         grad_date,
@@ -764,6 +804,7 @@ impl MembersRepository for PgMembersRepository {
                         "linkedinUsername" AS linkedin_username,
                         "instagramUsername" AS instagram_username,
                         career,
+                        company,
                         industry,
                         school,
                         grad_date,
@@ -802,6 +843,7 @@ impl MembersRepository for PgMembersRepository {
                         "linkedinUsername" AS linkedin_username,
                         "instagramUsername" AS instagram_username,
                         career,
+                        company,
                         industry,
                         school,
                         grad_date,
@@ -849,6 +891,7 @@ impl MembersRepository for PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 school,
                 grad_date,
@@ -922,9 +965,9 @@ impl MembersRepository for PgMembersRepository {
             r#"
             INSERT INTO "Member"
                 ("firstName", "lastName", "joinedAt", "discordId", "discordUsername",
-                 "linkedinUsername", "instagramUsername", career, industry, profile, "updatedAt", school, grad_date)
+                 "linkedinUsername", "instagramUsername", career, industry, profile, "updatedAt", school, grad_date, company)
             VALUES
-                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             RETURNING
                 id,
                 "firstName" AS first_name,
@@ -935,6 +978,7 @@ impl MembersRepository for PgMembersRepository {
                 "linkedinUsername" AS linkedin_username,
                 "instagramUsername" AS instagram_username,
                 career,
+                company,
                 industry,
                 school,
                 grad_date,
@@ -954,7 +998,8 @@ impl MembersRepository for PgMembersRepository {
             input.profile,
             now,
             input.school,
-            input.grad_date
+            input.grad_date,
+            input.company
         )
         .fetch_one(&mut *tx)
         .await?
@@ -1045,6 +1090,30 @@ impl MembersRepository for PgMembersRepository {
                     ORDER BY
                         COUNT(*) DESC,
                         career ASC
+                    LIMIT
+                        $2
+                    "#,
+                    pattern,
+                    limit
+                )
+                .fetch_all(&self.pool)
+                .await
+            }
+            AutocompleteField::Company => {
+                sqlx::query_scalar!(
+                    r#"
+                    SELECT
+                        company AS "company!"
+                    FROM
+                        "Member"
+                    WHERE
+                        company IS NOT NULL
+                        AND company ILIKE $1
+                    GROUP BY
+                        company
+                    ORDER BY
+                        COUNT(*) DESC,
+                        company ASC
                     LIMIT
                         $2
                     "#,
@@ -1158,6 +1227,15 @@ pub mod fake {
         }
     }
 
+    fn matches_any(value: Option<&str>, filter: &[String]) -> bool {
+        filter.is_empty()
+            || value.is_some_and(|value| {
+                filter
+                    .iter()
+                    .any(|wanted| wanted.to_lowercase() == value.to_lowercase())
+            })
+    }
+
     fn find(members: &[Member], id: i32) -> Result<Member, sqlx::Error> {
         members
             .iter()
@@ -1214,8 +1292,14 @@ pub mod fake {
                 let mut matching: Vec<_> = active
                     .into_iter()
                     .filter(|m| {
-                        let role_matches = search.roles.is_empty()
-                            || m.roles.iter().any(|role| search.roles.contains(role));
+                        let filters = &search.filters;
+                        let filters_match = (filters.roles.is_empty()
+                            || m.roles.iter().any(|role| filters.roles.contains(role)))
+                            && matches_any(m.career.as_deref(), &filters.careers)
+                            && matches_any(m.company.as_deref(), &filters.companies)
+                            && matches_any(m.industry.as_deref(), &filters.industries)
+                            && matches_any(m.school.as_deref(), &filters.schools)
+                            && matches_any(m.grad_date.as_deref(), &filters.grad_dates);
                         let text_matches = search.query.is_empty()
                             || m.id.to_string() == search.query
                             || [
@@ -1231,7 +1315,7 @@ pub mod fake {
                             .chain(std::iter::once(m.email.as_str()))
                             .chain(m.secondary_emails.iter().map(String::as_str))
                             .any(|v| v.to_lowercase().starts_with(&search.query));
-                        role_matches && text_matches
+                        filters_match && text_matches
                     })
                     .collect();
 
@@ -1271,6 +1355,7 @@ pub mod fake {
                     linkedin_username: input.linkedin_username,
                     instagram_username: input.instagram_username,
                     career: input.career,
+                    company: input.company,
                     industry: input.industry,
                     school: input.school,
                     grad_date: input.grad_date,
@@ -1342,6 +1427,7 @@ pub mod fake {
                 let mut counts = BTreeMap::<&str, usize>::new();
                 for value in members.iter().filter_map(|member| match field {
                     AutocompleteField::Career => member.career.as_deref(),
+                    AutocompleteField::Company => member.company.as_deref(),
                     AutocompleteField::Industry => member.industry.as_deref(),
                     AutocompleteField::School => member.school.as_deref(),
                     AutocompleteField::GradDate => member.grad_date.as_deref(),

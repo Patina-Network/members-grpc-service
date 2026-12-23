@@ -250,6 +250,7 @@ impl TryFrom<CreateMemberRequest> for CreateMember {
             validate_username(value, "instagram_username")
         })?;
         validate_optional(&input.career, |value| required(value, "career"))?;
+        validate_optional(&input.company, |value| required(value, "company"))?;
         validate_optional(&input.industry, |value| required(value, "industry"))?;
         validate_optional(&input.profile, |value| required(value, "profile"))?;
 
@@ -276,6 +277,7 @@ impl TryFrom<CreateMemberRequest> for CreateMember {
             linkedin_username: input.linkedin_username,
             instagram_username: input.instagram_username,
             career: input.career,
+            company: input.company,
             industry: input.industry,
             school: input.school,
             grad_date: input.grad_date,
@@ -320,6 +322,7 @@ impl TryFrom<UpdateMemberRequest> for UpdateMember {
             validate_username(value, "instagram_username")
         })?;
         let career = clearable(input.career, |value| required(value, "career"))?;
+        let company = clearable(input.company, |value| required(value, "company"))?;
         let industry = clearable(input.industry, |value| required(value, "industry"))?;
         let profile = clearable(input.profile, |value| required(value, "profile"))?;
         let roles = input.roles.map(parse_roles).transpose()?;
@@ -339,6 +342,7 @@ impl TryFrom<UpdateMemberRequest> for UpdateMember {
             linkedin_username,
             instagram_username,
             career,
+            company,
             industry,
             school: input.school.map(Some),
             grad_date: input.grad_date.map(Some),
@@ -1387,6 +1391,7 @@ mod tests {
                 linkedin_username: create.linkedin_username.clone(),
                 instagram_username: create.instagram_username.clone(),
                 career: create.career.clone(),
+                company: create.company.clone(),
                 industry: create.industry.clone().filter(|value| !value.is_empty()),
                 profile: create.profile.clone(),
                 ..Default::default()
@@ -1438,6 +1443,7 @@ mod tests {
                 linkedin_username: Some("xyz-123".into()),
                 instagram_username: Some("x.y_z".into()),
                 career: Some("Software Engineer".into()),
+                company: Some("Google".into()),
                 industry: Some("Technology".into()),
                 profile: Some("notes".into()),
                 ..input("a@example.org")
@@ -1464,6 +1470,7 @@ mod tests {
             linkedin_username: Some(format!("member-{id}")),
             instagram_username: None,
             career: Some("Engineer".into()),
+            company: Some("Google".into()),
             industry: None,
             school: Some("Example University".into()),
             grad_date: Some("Spring 2028".into()),
@@ -1599,6 +1606,7 @@ mod tests {
         assert_eq!(updated.last_name, "Last");
         assert_eq!(updated.linkedin_username, None);
         assert_eq!(updated.career.as_deref(), Some("Engineer"));
+        assert_eq!(updated.company.as_deref(), Some("Google"));
         assert_eq!(updated.industry.as_deref(), Some("Finance"));
 
         let archived = service

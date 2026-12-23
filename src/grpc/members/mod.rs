@@ -5,13 +5,13 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     db::members::MembersRepository,
-    domain::members::{AutocompleteField, MemberRole as StoredRole, MemberSearch},
+    domain::members::{AutocompleteField, MemberFilters, MemberRole as StoredRole, MemberSearch},
     grpc::database_status,
     proto::members::{
         GetMemberRequest, GetMemberResponse, ListCareersRequest, ListCareersResponse,
-        ListGradDatesRequest, ListGradDatesResponse, ListIndustriesRequest, ListIndustriesResponse,
-        ListMembersRequest, ListMembersResponse, ListSchoolsRequest, ListSchoolsResponse, Member,
-        MemberRole, members_service_server,
+        ListCompaniesRequest, ListCompaniesResponse, ListGradDatesRequest, ListGradDatesResponse,
+        ListIndustriesRequest, ListIndustriesResponse, ListMembersRequest, ListMembersResponse,
+        ListSchoolsRequest, ListSchoolsResponse, Member, MemberRole, members_service_server,
     },
 };
 
@@ -41,12 +41,12 @@ impl<R: MembersRepository> MembersService<R> {
     async fn search(&self, request: ListMembersRequest) -> Result<ListMembersResponse, Status> {
         if request.include_archived {
             return Err(Status::invalid_argument(
-                "include_archived is not supported with query, roles or page",
+                "include_archived is not supported with query, filters or page",
             ));
         }
         if !request.page_token.is_empty() {
             return Err(Status::invalid_argument(
-                "page_token is not supported with query, roles or page; use page instead",
+                "page_token is not supported with query, filters or page; use page instead",
             ));
         }
 
@@ -55,7 +55,14 @@ impl<R: MembersRepository> MembersService<R> {
             return Err(Status::invalid_argument("query must be at most 256 bytes"));
         }
 
-        let roles = search_roles(request.roles)?;
+        let filters = MemberFilters {
+            roles: search_roles(request.roles)?,
+            careers: search_values("careers", request.careers)?,
+            companies: search_values("companies", request.companies)?,
+            industries: search_values("industries", request.industries)?,
+            schools: search_values("schools", request.schools)?,
+            grad_dates: search_values("grad_dates", request.grad_dates)?,
+        };
 
         let page_size = match request.page_size {
             0 => 10,
@@ -65,7 +72,7 @@ impl<R: MembersRepository> MembersService<R> {
             size => (size as u32).min(100),
         };
 
-        let search = MemberSearch::new(query, roles, request.page.max(1), page_size)
+        let search = MemberSearch::new(query, filters, request.page.max(1), page_size)
             .map_err(Status::invalid_argument)?;
 
         let result = self
@@ -149,6 +156,18 @@ impl<R: MembersRepository> members_service_server::MembersService for MembersSer
         Ok(ListCareersResponse { careers }.into())
     }
 
+    async fn list_companies(
+        &self,
+        request: Request<ListCompaniesRequest>,
+    ) -> Result<Response<ListCompaniesResponse>, Status> {
+        let request = request.into_inner();
+        let companies = self
+            .autocomplete(AutocompleteField::Company, request.query, request.limit)
+            .await?;
+
+        Ok(ListCompaniesResponse { companies }.into())
+    }
+
     async fn list_industries(
         &self,
         request: Request<ListIndustriesRequest>,
@@ -182,6 +201,16 @@ impl<R: MembersRepository> members_service_server::MembersService for MembersSer
 
         Ok(ListGradDatesResponse { grad_dates }.into())
     }
+}
+
+fn search_values(field: &str, values: Vec<String>) -> Result<Vec<String>, Status> {
+    if values.iter().any(|value| value.trim().is_empty()) {
+        return Err(Status::invalid_argument(format!(
+            "{field} must not contain blank values"
+        )));
+    }
+
+    Ok(values)
 }
 
 fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
@@ -392,6 +421,7 @@ mod tests {
             linkedin_username: None,
             instagram_username: None,
             career: None,
+            company: None,
             industry: None,
             school: Some("Example University".into()),
             grad_date: Some("Spring 2028".into()),
@@ -531,6 +561,15 @@ mod tests {
             },
             ListMembersRequest {
                 roles: vec![99],
+                ..Default::default()
+            },
+            ListMembersRequest {
+                careers: vec![" ".into()],
+                ..Default::default()
+            },
+            ListMembersRequest {
+                schools: vec!["Hunter".into()],
+                include_archived: true,
                 ..Default::default()
             },
             ListMembersRequest {
@@ -694,6 +733,162 @@ mod tests {
 
             let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
             assert_eq!(ids, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn company_autocomplete_matches_and_ranks_stored_text() {
+        let mut rows: Vec<_> = (1..=4).map(stored).collect();
+        for (row, company) in rows
+            .iter_mut()
+            .zip(["Google", "Example Bank", "Google", "Good Co"])
+        {
+            row.company = Some(company.into());
+        }
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        for (query, limit, expected) in [
+            ("GOO", 0, vec!["Google", "Good Co"]),
+            ("", 1, vec!["Google"]),
+            ("bank", 0, vec!["Example Bank"]),
+        ] {
+            let companies = service
+                .list_companies(Request::new(ListCompaniesRequest {
+                    query: query.into(),
+                    limit,
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .companies;
+            assert_eq!(companies, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn autocomplete_field_filters_match_whole_values_and_combine() {
+        let mut rows: Vec<_> = (1..=4).map(stored).collect();
+        for (row, (career, company, industry, school, grad_date)) in rows.iter_mut().zip([
+            (
+                "Software Engineer",
+                "Google",
+                "Technology",
+                "Hunter",
+                "Spring 2028",
+            ),
+            ("Recruiter", "Google", "Technology", "Baruch", "Spring 2029"),
+            (
+                "Senior Software Engineer",
+                "Example Bank",
+                "Finance",
+                "Hunter",
+                "Fall 2028",
+            ),
+            (
+                "Recruiter",
+                "Google Cloud",
+                "Finance",
+                "Hunter",
+                "Spring 2028",
+            ),
+        ]) {
+            row.archived_at = None;
+            row.career = Some(career.into());
+            row.company = Some(company.into());
+            row.industry = Some(industry.into());
+            row.school = Some(school.into());
+            row.grad_date = Some(grad_date.into());
+        }
+        rows[3].roles = vec![StoredRole::Mentor];
+        rows.push(StoredMember {
+            career: None,
+            company: None,
+            industry: None,
+            school: None,
+            grad_date: None,
+            ..stored(5)
+        });
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+        let values = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+
+        for (request, expected) in [
+            (
+                ListMembersRequest {
+                    careers: values(&["software engineer"]),
+                    ..Default::default()
+                },
+                vec![1],
+            ),
+            (
+                ListMembersRequest {
+                    careers: values(&["Software Engineer", "Recruiter"]),
+                    ..Default::default()
+                },
+                vec![4, 2, 1],
+            ),
+            (
+                ListMembersRequest {
+                    companies: values(&["google"]),
+                    ..Default::default()
+                },
+                vec![2, 1],
+            ),
+            (
+                ListMembersRequest {
+                    companies: values(&["Google"]),
+                    careers: values(&["Recruiter"]),
+                    ..Default::default()
+                },
+                vec![2],
+            ),
+            (
+                ListMembersRequest {
+                    industries: values(&["Technology"]),
+                    ..Default::default()
+                },
+                vec![2, 1],
+            ),
+            (
+                ListMembersRequest {
+                    schools: values(&["Hunter"]),
+                    ..Default::default()
+                },
+                vec![4, 3, 1],
+            ),
+            (
+                ListMembersRequest {
+                    grad_dates: values(&["Spring 2028"]),
+                    ..Default::default()
+                },
+                vec![4, 1],
+            ),
+            (
+                ListMembersRequest {
+                    careers: values(&["Recruiter"]),
+                    industries: values(&["Finance"]),
+                    roles: vec![MemberRole::Mentor as i32],
+                    ..Default::default()
+                },
+                vec![4],
+            ),
+            (
+                ListMembersRequest {
+                    careers: values(&["Recruiter"]),
+                    schools: values(&["Unknown"]),
+                    ..Default::default()
+                },
+                vec![],
+            ),
+        ] {
+            let response = service
+                .list_members(Request::new(request))
+                .await
+                .unwrap()
+                .into_inner();
+
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+            assert_eq!(response.matching_total, expected.len() as u64);
         }
     }
 

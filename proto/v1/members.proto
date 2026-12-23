@@ -15,6 +15,8 @@ service MembersService {
   // Distinct careers stored on members, most common first, for UI autocomplete.
   rpc listCareers(ListCareersRequest) returns (ListCareersResponse);
 
+  rpc listCompanies(ListCompaniesRequest) returns (ListCompaniesResponse);
+
   // Distinct industries stored on members, most common first, for UI
   // autocomplete.
   rpc listIndustries(ListIndustriesRequest) returns (ListIndustriesResponse);
@@ -84,6 +86,7 @@ message Member {
   optional PreferredCommunications preferred_communications = 18;
   optional SecondaryEmails secondary_emails = 19;
   optional MemberRoles roles = 20;
+  optional string company = 21;
 }
 
 message GetMemberRequest {
@@ -103,6 +106,11 @@ message ListMembersRequest {
   string query = 4;
   repeated MemberRole roles = 5;
   uint32 page = 6;
+  repeated string careers = 7;
+  repeated string industries = 8;
+  repeated string schools = 9;
+  repeated string grad_dates = 10;
+  repeated string companies = 11;
 }
 
 message ListMembersResponse {
@@ -122,6 +130,13 @@ message ListCareersRequest {
 }
 
 message ListCareersResponse { repeated string careers = 1; }
+
+message ListCompaniesRequest {
+  string query = 1;
+  uint32 limit = 2;
+}
+
+message ListCompaniesResponse { repeated string companies = 1; }
 
 message ListIndustriesRequest {
   string query = 1;

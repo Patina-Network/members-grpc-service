@@ -16,6 +16,7 @@ impl UpdateMember {
         set(&mut after.linkedin_username, self.linkedin_username);
         set(&mut after.instagram_username, self.instagram_username);
         set(&mut after.career, self.career);
+        set(&mut after.company, self.company);
         set(&mut after.industry, self.industry);
         set(&mut after.school, self.school);
         set(&mut after.grad_date, self.grad_date);
@@ -74,6 +75,7 @@ mod tests {
             linkedin_username: None,
             instagram_username: None,
             career: None,
+            company: None,
             industry: None,
             school: None,
             grad_date: None,
@@ -101,6 +103,7 @@ mod tests {
             linkedin_username: None,
             instagram_username: None,
             career: None,
+            company: None,
             industry: None,
             school: None,
             grad_date: None,
@@ -195,6 +198,7 @@ mod tests {
         let mut before = member(None);
         before.linkedin_username = Some("old".into());
         before.career = Some("Engineer".into());
+        before.company = Some("Google".into());
         before.profile = Some("notes".into());
         before.roles = vec![MemberRole::Mentee, MemberRole::Donor];
 
@@ -211,6 +215,7 @@ mod tests {
         assert_eq!(after.linkedin_username, None);
         assert_eq!(after.instagram_username.as_deref(), Some("insta"));
         assert_eq!(after.career.as_deref(), Some("Engineer"));
+        assert_eq!(after.company.as_deref(), Some("Google"));
         assert_eq!(after.profile.as_deref(), Some("new notes"));
         assert_eq!(after.roles, []);
     }
@@ -274,6 +279,7 @@ mod tests {
             linkedin_username: Some(Some("li".into())),
             instagram_username: Some(Some("ig".into())),
             career: Some(Some("Engineer".into())),
+            company: Some(Some("Google".into())),
             industry: Some(Some("Tech".into())),
             school: Some(Some("School".into())),
             grad_date: Some(Some("2030".into())),
@@ -306,6 +312,7 @@ mod tests {
                 linkedin_username: Some("li".into()),
                 instagram_username: Some("ig".into()),
                 career: Some("Engineer".into()),
+                company: Some("Google".into()),
                 industry: Some("Tech".into()),
                 school: Some("School".into()),
                 grad_date: Some("2030".into()),

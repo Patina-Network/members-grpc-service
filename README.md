@@ -91,3 +91,5 @@ clients must regenerate from the updated protos. Its rollback creates synthetic
 UUIDs and does not restore the original IDs. Pagination tokens are readable
 `0:123` (active members) or `1:123` (including archived members); pass the returned
 token unchanged and keep `include_archived` the same between pages.
+
+<!-- example change to test the Notion sync -->

@@ -28,7 +28,9 @@ impl Member {
             profile,
             roles,
             preferred_communications,
-            secondary_emails
+            secondary_emails,
+            birth_year,
+            gender
         )
         .into_iter()
         .filter_map(|(field, changed)| changed.then_some(field))
@@ -40,7 +42,7 @@ impl Member {
 mod tests {
     use chrono::DateTime;
 
-    use crate::domain::members::{CommunicationMethod, MemberRole};
+    use crate::domain::members::{CommunicationMethod, Gender, MemberRole};
 
     use super::*;
 
@@ -66,6 +68,8 @@ mod tests {
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: None,
             secondary_emails: vec!["m1@secondary.example.org".into()],
+            birth_year: Some(2008),
+            gender: Some(Gender::Male),
         }
     }
 
@@ -125,6 +129,8 @@ mod tests {
             roles: vec![MemberRole::Board],
             preferred_communications: vec![CommunicationMethod::Email],
             secondary_emails: vec![],
+            birth_year: Some(2009),
+            gender: Some(Gender::Female),
         };
 
         assert_eq!(
@@ -149,6 +155,8 @@ mod tests {
                 "roles",
                 "preferred_communications",
                 "secondary_emails",
+                "birth_year",
+                "gender"
             ]
         );
     }

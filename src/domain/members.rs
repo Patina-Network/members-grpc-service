@@ -24,6 +24,14 @@ pub enum CommunicationMethod {
     Instagram,
     LinkedIn,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
+#[sqlx(type_name = "\"Gender\"", rename_all = "snake_case")]
+pub enum Gender {
+    Male,
+    Female,
+    NonBinary,
+    Other,
+}
 
 pub fn normalize_set<T: Ord>(mut values: Vec<T>) -> Vec<T> {
     values.sort_unstable();
@@ -53,6 +61,8 @@ pub struct Member {
     pub secondary_emails: Vec<String>,
     pub updated_at: DateTime<Utc>,
     pub archived_at: Option<DateTime<Utc>>,
+    pub birth_year: Option<i32>,
+    pub gender: Option<Gender>,
 }
 
 pub enum MemberIdentifier {
@@ -88,6 +98,8 @@ pub struct CreateMember {
     pub roles: Option<Vec<MemberRole>>,
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     pub secondary_emails: Option<Vec<String>>,
+    pub birth_year: Option<i32>,
+    pub gender: Option<Gender>,
 }
 
 pub struct UpdateMember {
@@ -109,6 +121,8 @@ pub struct UpdateMember {
     pub roles: Option<Vec<MemberRole>>,
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     pub secondary_emails: Option<Vec<String>>,
+    pub birth_year: Option<Option<i32>>,
+    pub gender: Option<Option<Gender>>,
 }
 
 #[derive(Clone)]
@@ -154,6 +168,8 @@ impl UpsertWrite {
             roles: member.roles,
             preferred_communications: member.preferred_communications,
             secondary_emails: member.secondary_emails,
+            birth_year: member.birth_year.map(Some),
+            gender: member.gender.map(Some),
         })
     }
 }
@@ -166,6 +182,9 @@ pub struct MemberFilters {
     pub industries: Vec<String>,
     pub schools: Vec<String>,
     pub grad_dates: Vec<String>,
+    pub genders: Vec<Gender>,
+    pub min_birth_year: Option<i32>,
+    pub max_birth_year: Option<i32>,
 }
 
 pub struct MemberSearch {
@@ -192,6 +211,11 @@ impl MemberSearch {
     ) -> Result<Self, &'static str> {
         if page == 0 || page_size == 0 {
             return Err("page and page_size must be positive");
+        }
+        if let (Some(min), Some(max)) = (filters.min_birth_year, filters.max_birth_year)
+            && min > max
+        {
+            return Err("min_birth_year cannot be greater than max_birth_year");
         }
         Ok(Self {
             query,
@@ -242,6 +266,8 @@ mod tests {
             roles: None,
             preferred_communications: None,
             secondary_emails: None,
+            birth_year: None,
+            gender: None,
         }
     }
 
@@ -273,6 +299,8 @@ mod tests {
                 roles: None,
                 preferred_communications: None,
                 secondary_emails: None,
+                birth_year: None,
+                gender: None,
             }) if email == "a@example.org" && first_name == "First" && last_name == "Last"
         ));
 
@@ -347,5 +375,15 @@ mod tests {
                 MemberSearch::new(String::new(), MemberFilters::default(), page, 10).unwrap();
             assert_eq!(search.resolve_page(matching_total), expected);
         }
+    }
+
+    #[test]
+    fn search_rejects_min_greater_than_max_birth_year() {
+        let filters = MemberFilters {
+            min_birth_year: Some(2020),
+            max_birth_year: Some(2019),
+            ..Default::default()
+        };
+        assert!(MemberSearch::new(String::new(), filters, 1, 10).is_err());
     }
 }

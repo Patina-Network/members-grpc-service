@@ -49,7 +49,8 @@ impl UpdateMember {
                 "secondary_emails cannot contain the primary email".into(),
             ));
         }
-
+        set(&mut after.birth_year, self.birth_year);
+        set(&mut after.gender, self.gender);
         Ok(after)
     }
 }
@@ -58,7 +59,7 @@ impl UpdateMember {
 mod tests {
     use chrono::DateTime;
 
-    use crate::domain::members::{CommunicationMethod, MemberRole};
+    use crate::domain::members::{CommunicationMethod, Gender, MemberRole};
 
     use super::*;
 
@@ -83,6 +84,8 @@ mod tests {
             secondary_emails: vec![],
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: None,
+            birth_year: None,
+            gender: None,
         }
     }
 
@@ -108,6 +111,8 @@ mod tests {
             roles: None,
             preferred_communications: None,
             secondary_emails: None,
+            birth_year: None,
+            gender: None,
         }
     }
 
@@ -289,6 +294,8 @@ mod tests {
                 CommunicationMethod::LinkedIn,
             ]),
             secondary_emails: Some(vec!["s@example.org".into()]),
+            birth_year: Some(Some(2008)),
+            gender: Some(Some(Gender::Male)),
         }
         .apply(&before)
         .unwrap();
@@ -316,6 +323,8 @@ mod tests {
                     CommunicationMethod::LinkedIn,
                 ],
                 secondary_emails: vec!["s@example.org".into()],
+                birth_year: Some(2008),
+                gender: Some(Gender::Male),
                 updated_at: before.updated_at,
                 archived_at: before.archived_at,
             }

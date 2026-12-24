@@ -5,8 +5,8 @@ use tonic::Status;
 use crate::{
     db::members::MembersRepository,
     domain::members::{
-        CommunicationMethod as StoredMethod, Member as BaseMember, MemberIdentifier,
-        MemberRole as StoredRole,
+        CommunicationMethod as StoredMethod, Gender as StoredGender, Member as BaseMember,
+        MemberIdentifier, MemberRole as StoredRole, MemberSearch,
     },
     grpc::{
         database_status, page::Page, timestamp, validate_discord_id, validate_email,
@@ -15,9 +15,37 @@ use crate::{
     proto::members::{
         CommunicationMethod as ProtoMethod, GetMemberRequest, ListMembersRequest, Member,
         MemberRole as ProtoRole, MemberRoles, PreferredCommunications, SecondaryEmails,
-        admin::SensitiveMember, get_member_request::Identifier,
+        admin::{Gender, SensitiveMember},
+        get_member_request::Identifier,
     },
 };
+
+#[derive(Default)]
+pub struct SensitiveFilters {
+    pub min_birth_year: Option<i32>,
+    pub max_birth_year: Option<i32>,
+    pub genders: Vec<StoredGender>,
+}
+
+impl SensitiveFilters {
+    pub fn is_set(&self) -> bool {
+        self.min_birth_year.is_some() || self.max_birth_year.is_some() || !self.genders.is_empty()
+    }
+}
+
+pub struct SearchPage<T> {
+    pub members: Vec<T>,
+    pub total: u64,
+    pub matching_total: u64,
+    pub page: u32,
+    pub pages: u64,
+}
+
+impl<T> SearchPage<T> {
+    pub fn has_next_page(&self) -> bool {
+        u64::from(self.page) < self.pages
+    }
+}
 
 pub struct MembersReader<R, T> {
     repository: R,
@@ -88,12 +116,88 @@ impl<R: MembersRepository, T: From<BaseMember>> MembersReader<R, T> {
             next_page_token,
         ))
     }
+
+    pub async fn search(
+        &self,
+        request: ListMembersRequest,
+        filters: SensitiveFilters,
+    ) -> Result<SearchPage<T>, Status> {
+        if request.include_archived {
+            return Err(Status::invalid_argument(
+                "include_archived is not supported with query, roles, page or filters",
+            ));
+        }
+        if !request.page_token.is_empty() {
+            return Err(Status::invalid_argument(
+                "page_token is not supported with query, roles, page or filters; use page instead",
+            ));
+        }
+
+        let query = request.query.trim().to_lowercase();
+        if query.len() > 256 {
+            return Err(Status::invalid_argument("query must be at most 256 bytes"));
+        }
+
+        let roles = search_roles(request.roles)?;
+
+        let page_size = match request.page_size {
+            0 => 10,
+            size if size < 0 => {
+                return Err(Status::invalid_argument("page_size must not be negative"));
+            }
+            size => (size as u32).min(100),
+        };
+
+        let search = MemberSearch::new(
+            query,
+            roles,
+            filters.min_birth_year,
+            filters.max_birth_year,
+            filters.genders,
+            request.page.max(1),
+            page_size,
+        )
+        .map_err(Status::invalid_argument)?;
+
+        let result = self
+            .repository
+            .search(search)
+            .await
+            .map_err(database_status)?;
+
+        Ok(SearchPage {
+            members: result.members.into_iter().map(Into::into).collect(),
+            total: result.total,
+            matching_total: result.matching_total,
+            page: result.page,
+            pages: result.pages,
+        })
+    }
 }
 
 /// Whether a `ListMembersRequest` asks for a search (page-numbered, filtered)
 /// rather than a plain cursor-paged list.
 pub fn is_search(request: &ListMembersRequest) -> bool {
     !request.query.trim().is_empty() || !request.roles.is_empty() || request.page != 0
+}
+
+fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
+    roles.into_iter().try_fold(Vec::new(), |mut roles, role| {
+        let role = match ProtoRole::try_from(role) {
+            Ok(ProtoRole::Board) => StoredRole::Board,
+            Ok(ProtoRole::Mentor) => StoredRole::Mentor,
+            Ok(ProtoRole::Mentee) => StoredRole::Mentee,
+            Ok(ProtoRole::Donor) => StoredRole::Donor,
+            Ok(ProtoRole::Volunteer) => StoredRole::Volunteer,
+            Ok(ProtoRole::Googler) => StoredRole::Googler,
+            Ok(ProtoRole::RecruitmentLead) => StoredRole::RecruitmentLead,
+            _ => return Err(Status::invalid_argument("invalid member role")),
+        };
+        if !roles.contains(&role) {
+            roles.push(role);
+        }
+        Ok(roles)
+    })
 }
 
 fn preferences(values: Vec<StoredMethod>) -> Option<PreferredCommunications> {
@@ -149,6 +253,18 @@ impl From<StoredRole> for i32 {
     }
 }
 
+impl From<StoredGender> for i32 {
+    fn from(gender: StoredGender) -> Self {
+        let gender = match gender {
+            StoredGender::Male => Gender::Male,
+            StoredGender::Female => Gender::Female,
+            StoredGender::NonBinary => Gender::NonBinary,
+            StoredGender::Other => Gender::Other,
+        };
+        gender as i32
+    }
+}
+
 impl From<BaseMember> for Member {
     fn from(member: BaseMember) -> Self {
         Self {
@@ -196,6 +312,8 @@ impl From<BaseMember> for SensitiveMember {
             roles: roles(member.roles),
             preferred_communications: preferences(member.preferred_communications),
             secondary_emails: secondary_emails(member.secondary_emails),
+            birth_year: member.birth_year,
+            gender: member.gender.map(Into::into),
         }
     }
 }
@@ -205,7 +323,14 @@ mod tests {
     use prost::Message;
     use prost_types::{DescriptorProto, FieldDescriptorProto, FileDescriptorSet};
 
-    use crate::proto::FILE_DESCRIPTOR_SET;
+    use tonic::Code;
+
+    use crate::{
+        domain::members::MemberRole as StoredRole,
+        proto::{FILE_DESCRIPTOR_SET, members::MemberRole},
+    };
+
+    use super::search_roles;
 
     fn message<'a>(set: &'a FileDescriptorSet, package: &str, name: &str) -> &'a DescriptorProto {
         set.file
@@ -243,6 +368,42 @@ mod tests {
         assert!(
             missing.is_empty(),
             "SensitiveMember must declare these Member fields with the same name, number, and type: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn public_messages_have_no_sensitive_fields() {
+        let set = FileDescriptorSet::decode(FILE_DESCRIPTOR_SET).unwrap();
+        for name in [
+            "Member",
+            "GetMemberRequest",
+            "ListMembersRequest",
+            "ListMembersResponse",
+        ] {
+            let leaked: Vec<_> = message(&set, "members", name)
+                .field
+                .iter()
+                .map(|field| field.name())
+                .filter(|name| name.contains("gender") || name.contains("birth"))
+                .collect();
+            assert!(
+                leaked.is_empty(),
+                "members.{name} exposes sensitive fields: {leaked:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn search_roles_deduplicate_and_still_reject_invalid_values() {
+        let mentor = MemberRole::Mentor as i32;
+        let board = MemberRole::Board as i32;
+        assert_eq!(
+            search_roles(vec![mentor, board, mentor]).unwrap(),
+            [StoredRole::Mentor, StoredRole::Board]
+        );
+        assert_eq!(
+            search_roles(vec![mentor, mentor, 0]).unwrap_err().code(),
+            Code::InvalidArgument
         );
     }
 }

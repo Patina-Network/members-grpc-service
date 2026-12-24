@@ -9,7 +9,7 @@ use tonic::{Request, Response, Status};
 use crate::{
     db::members::MembersRepository,
     domain::members::{
-        CommunicationMethod, CreateMember, MemberIdentifier, MemberRole, OperationOutcome,
+        CommunicationMethod, CreateMember, Gender, MemberIdentifier, MemberRole, OperationOutcome,
         UpdateMember, UpsertWrite,
     },
     grpc::{
@@ -22,15 +22,16 @@ use crate::{
         admin::{
             ArchiveMemberRequest, ArchiveMemberResponse, BulkMemberOperationsRequest,
             BulkMemberOperationsResponse, CreateMemberRequest, CreateMemberResponse,
-            GetSensitiveMemberResponse, ListSensitiveMembersResponse, MemberOperation,
-            MemberOperationFailed, MemberOperationResult, SensitiveMember, UpdateMemberRequest,
-            UpdateMemberResponse, member_operation::Operation, member_operation_result::Outcome,
+            Gender as ProtoGender, GetSensitiveMemberResponse, ListSensitiveMembersRequest,
+            ListSensitiveMembersResponse, MemberOperation, MemberOperationFailed,
+            MemberOperationResult, SensitiveMember, UpdateMemberRequest, UpdateMemberResponse,
+            member_operation::Operation, member_operation_result::Outcome,
             members_admin_service_server,
         },
     },
 };
 
-use super::reader::MembersReader;
+use super::reader::{MembersReader, SensitiveFilters, is_search};
 
 pub use members_admin_service_server::MembersAdminServiceServer;
 
@@ -223,6 +224,51 @@ fn parse_roles(input: MemberRoles) -> Result<Vec<MemberRole>, Status> {
         .collect()
 }
 
+fn parse_birth_year(value: Option<i32>) -> Result<Option<Option<i32>>, Status> {
+    value
+        .map(|year| {
+            if year == 0 {
+                Ok(None)
+            } else if !(1900..=2100).contains(&year) {
+                Err(Status::invalid_argument("birth_year is invalid"))
+            } else {
+                Ok(Some(year))
+            }
+        })
+        .transpose()
+}
+
+fn parse_gender(value: Option<i32>) -> Result<Option<Option<Gender>>, Status> {
+    value
+        .map(|number| match ProtoGender::try_from(number) {
+            Ok(ProtoGender::Unspecified) => Ok(None),
+            Ok(ProtoGender::Male) => Ok(Some(Gender::Male)),
+            Ok(ProtoGender::Female) => Ok(Some(Gender::Female)),
+            Ok(ProtoGender::NonBinary) => Ok(Some(Gender::NonBinary)),
+            Ok(ProtoGender::Other) => Ok(Some(Gender::Other)),
+            Err(_) => Err(Status::invalid_argument("gender contains an invalid value")),
+        })
+        .transpose()
+}
+
+fn search_genders(genders: Vec<i32>) -> Result<Vec<Gender>, Status> {
+    genders
+        .into_iter()
+        .try_fold(Vec::new(), |mut genders, gender| {
+            let gender = match ProtoGender::try_from(gender) {
+                Ok(ProtoGender::Male) => Gender::Male,
+                Ok(ProtoGender::Female) => Gender::Female,
+                Ok(ProtoGender::NonBinary) => Gender::NonBinary,
+                Ok(ProtoGender::Other) => Gender::Other,
+                _ => return Err(Status::invalid_argument("invalid gender")),
+            };
+            if !genders.contains(&gender) {
+                genders.push(gender);
+            }
+            Ok(genders)
+        })
+}
+
 impl TryFrom<CreateMemberRequest> for CreateMember {
     type Error = Status;
 
@@ -286,6 +332,8 @@ impl TryFrom<CreateMemberRequest> for CreateMember {
                 .map(parse_preferences)
                 .transpose()?,
             secondary_emails,
+            birth_year: parse_birth_year(input.birth_year)?.flatten(),
+            gender: parse_gender(input.gender)?.flatten(),
         })
     }
 }
@@ -349,6 +397,8 @@ impl TryFrom<UpdateMemberRequest> for UpdateMember {
                 .map(parse_preferences)
                 .transpose()?,
             secondary_emails,
+            birth_year: parse_birth_year(input.birth_year)?,
+            gender: parse_gender(input.gender)?,
         })
     }
 }
@@ -371,13 +421,44 @@ impl<R: MembersRepository> members_admin_service_server::MembersAdminService
 
     async fn list_sensitive_members(
         &self,
-        request: Request<ListMembersRequest>,
+        request: Request<ListSensitiveMembersRequest>,
     ) -> Result<Response<ListSensitiveMembersResponse>, Status> {
-        let (members, next_page_token) = self.reader.list(request.into_inner()).await?;
+        let request = request.into_inner();
+        let base = ListMembersRequest {
+            include_archived: request.include_archived,
+            page_size: request.page_size,
+            page_token: request.page_token,
+            query: request.query,
+            roles: request.roles,
+            page: request.page,
+        };
+        let filters = SensitiveFilters {
+            min_birth_year: request.min_birth_year,
+            max_birth_year: request.max_birth_year,
+            genders: search_genders(request.genders)?,
+        };
+
+        if !is_search(&base) && !filters.is_set() {
+            let (members, next_page_token) = self.reader.list(base).await?;
+
+            return Ok(ListSensitiveMembersResponse {
+                members,
+                next_page_token,
+                ..Default::default()
+            }
+            .into());
+        }
+
+        let page = self.reader.search(base, filters).await?;
 
         Ok(ListSensitiveMembersResponse {
-            members,
-            next_page_token,
+            has_next_page: page.has_next_page(),
+            members: page.members,
+            next_page_token: String::new(),
+            total: page.total,
+            matching_total: page.matching_total,
+            page: page.page,
+            pages: page.pages,
         }
         .into())
     }
@@ -503,7 +584,7 @@ mod tests {
     use crate::{
         domain::members::Member as StoredMember,
         grpc::timestamp,
-        proto::members::{SecondaryEmails, admin::UpsertMemberRequest},
+        proto::members::{GetMemberRequest, SecondaryEmails, admin::UpsertMemberRequest},
     };
 
     use super::{members_admin_service_server::MembersAdminService as _, *};
@@ -1325,6 +1406,32 @@ mod tests {
         assert_eq!(error.code(), Code::InvalidArgument);
     }
 
+    #[test]
+    fn out_of_range_birth_year_are_rejected() {
+        for birth_year in [1899, 2101] {
+            let Err(error) = CreateMember::try_from(CreateMemberRequest {
+                birth_year: Some(birth_year),
+                ..input("a@example.org")
+            }) else {
+                panic!("expected an out-of-range birth year to be rejected");
+            };
+            assert_eq!(error.code(), Code::InvalidArgument);
+        }
+    }
+
+    #[test]
+    fn invalid_gender_values_are_rejected() {
+        for gender in [-1, 5, 99] {
+            let Err(error) = CreateMember::try_from(CreateMemberRequest {
+                gender: Some(gender),
+                ..input("a@example.org")
+            }) else {
+                panic!("expected an invalid gender value to be rejected");
+            };
+            assert_eq!(error.code(), Code::InvalidArgument);
+        }
+    }
+
     #[tokio::test]
     async fn optional_profile_fields_are_validated_on_every_write_path() {
         let service = disconnected_service();
@@ -1473,6 +1580,8 @@ mod tests {
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: (id == 2).then_some(DateTime::UNIX_EPOCH),
             secondary_emails: vec![format!("m{id}@secondary.example.org")],
+            birth_year: None,
+            gender: None,
         }
     }
 
@@ -1512,7 +1621,7 @@ mod tests {
         assert_eq!(error.code(), Code::InvalidArgument);
 
         let page = service
-            .list_sensitive_members(Request::new(ListMembersRequest {
+            .list_sensitive_members(Request::new(ListSensitiveMembersRequest {
                 include_archived: true,
                 page_size: 1,
                 page_token: String::new(),
@@ -1533,16 +1642,22 @@ mod tests {
         assert_eq!(profiles, [Some("notes 1")]);
 
         for request in [
-            ListMembersRequest {
-                query: "member".into(),
+            ListSensitiveMembersRequest {
+                genders: vec![ProtoGender::Unspecified as i32],
                 ..Default::default()
             },
-            ListMembersRequest {
-                roles: vec![crate::proto::members::MemberRole::Mentor as i32],
+            ListSensitiveMembersRequest {
+                genders: vec![99],
                 ..Default::default()
             },
-            ListMembersRequest {
-                page: 1,
+            ListSensitiveMembersRequest {
+                min_birth_year: Some(2000),
+                max_birth_year: Some(1990),
+                ..Default::default()
+            },
+            ListSensitiveMembersRequest {
+                page_token: "1:1".into(),
+                genders: vec![ProtoGender::Male as i32],
                 ..Default::default()
             },
         ] {
@@ -1706,5 +1821,77 @@ mod tests {
                 ("updated", "profile".to_owned()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn gender_filter_returns_matching_members() {
+        let mut rows: Vec<_> = (1..=5).map(stored).collect();
+        for row in &mut rows {
+            row.archived_at = None;
+        }
+        rows[0].gender = Some(Gender::Male);
+        rows[1].gender = Some(Gender::Female);
+        rows[3].gender = Some(Gender::NonBinary);
+        rows[4].gender = Some(Gender::Male);
+        let service = MembersAdminService::new(
+            FakeMembersRepository::Stored(rows),
+            10_000,
+            Duration::from_secs(5),
+        );
+
+        for (genders, expected) in [
+            (vec![ProtoGender::Male], vec![5, 1]),
+            (vec![ProtoGender::Female], vec![2]),
+            (vec![ProtoGender::NonBinary], vec![4]),
+            (vec![ProtoGender::Male, ProtoGender::Female], vec![5, 2, 1]),
+        ] {
+            let response = service
+                .list_sensitive_members(Request::new(ListSensitiveMembersRequest {
+                    genders: genders.into_iter().map(|gender| gender as i32).collect(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+            assert_eq!(response.page, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn birth_year_filters_are_inclusive_and_skip_unknown_years() {
+        let mut rows: Vec<_> = (1..=5).map(stored).collect();
+        for row in &mut rows {
+            row.archived_at = None;
+        }
+        rows[0].birth_year = Some(1985);
+        rows[1].birth_year = Some(1990);
+        rows[3].birth_year = Some(1995);
+        let service = MembersAdminService::new(
+            FakeMembersRepository::Stored(rows),
+            10_000,
+            Duration::from_secs(5),
+        );
+
+        for (min, max, expected) in [
+            (Some(1990), None, vec![4, 2]),
+            (None, Some(1990), vec![2, 1]),
+            (Some(1990), Some(1990), vec![2]),
+            (Some(1986), Some(1994), vec![2]),
+            (Some(2000), None, vec![]),
+        ] {
+            let response = service
+                .list_sensitive_members(Request::new(ListSensitiveMembersRequest {
+                    min_birth_year: min,
+                    max_birth_year: max,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+        }
     }
 }

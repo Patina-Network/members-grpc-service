@@ -24,6 +24,14 @@ pub enum CommunicationMethod {
     Instagram,
     LinkedIn,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
+#[sqlx(type_name = "gender", rename_all = "snake_case")]
+pub enum Gender {
+    Male,
+    Female,
+    NonBinary,
+    Other,
+}
 
 pub fn normalize_set<T: Ord>(mut values: Vec<T>) -> Vec<T> {
     values.sort_unstable();
@@ -52,6 +60,8 @@ pub struct Member {
     pub secondary_emails: Vec<String>,
     pub updated_at: DateTime<Utc>,
     pub archived_at: Option<DateTime<Utc>>,
+    pub birth_year: Option<i32>,
+    pub gender: Option<Gender>,
 }
 
 pub enum MemberIdentifier {
@@ -85,6 +95,8 @@ pub struct CreateMember {
     pub roles: Option<Vec<MemberRole>>,
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     pub secondary_emails: Option<Vec<String>>,
+    pub birth_year: Option<i32>,
+    pub gender: Option<Gender>,
 }
 
 pub struct UpdateMember {
@@ -105,6 +117,8 @@ pub struct UpdateMember {
     pub roles: Option<Vec<MemberRole>>,
     pub preferred_communications: Option<Vec<CommunicationMethod>>,
     pub secondary_emails: Option<Vec<String>>,
+    pub birth_year: Option<Option<i32>>,
+    pub gender: Option<Option<Gender>>,
 }
 
 #[derive(Clone)]
@@ -149,6 +163,8 @@ impl UpsertWrite {
             roles: member.roles,
             preferred_communications: member.preferred_communications,
             secondary_emails: member.secondary_emails,
+            birth_year: member.birth_year.map(Some),
+            gender: member.gender.map(Some),
         })
     }
 }
@@ -156,6 +172,9 @@ impl UpsertWrite {
 pub struct MemberSearch {
     pub query: String,
     pub roles: Vec<MemberRole>,
+    pub min_birth_year: Option<i32>,
+    pub max_birth_year: Option<i32>,
+    pub genders: Vec<Gender>,
     page: u32,
     page_size: u32,
 }
@@ -172,15 +191,26 @@ impl MemberSearch {
     pub fn new(
         query: String,
         roles: Vec<MemberRole>,
+        min_birth_year: Option<i32>,
+        max_birth_year: Option<i32>,
+        genders: Vec<Gender>,
         page: u32,
         page_size: u32,
     ) -> Result<Self, &'static str> {
         if page == 0 || page_size == 0 {
             return Err("page and page_size must be positive");
         }
+        if let (Some(min), Some(max)) = (min_birth_year, max_birth_year)
+            && min > max
+        {
+            return Err("min_birth_year cannot be greater than max_birth_year");
+        }
         Ok(Self {
             query,
             roles,
+            min_birth_year,
+            max_birth_year,
+            genders,
             page,
             page_size,
         })
@@ -226,6 +256,8 @@ mod tests {
             roles: None,
             preferred_communications: None,
             secondary_emails: None,
+            birth_year: None,
+            gender: None,
         }
     }
 
@@ -256,6 +288,8 @@ mod tests {
                 roles: None,
                 preferred_communications: None,
                 secondary_emails: None,
+                birth_year: None,
+                gender: None,
             }) if email == "a@example.org" && first_name == "First" && last_name == "Last"
         ));
 
@@ -310,7 +344,10 @@ mod tests {
     #[test]
     fn search_rejects_zero_pagination_values() {
         for (page, page_size) in [(0, 10), (1, 0), (0, 0)] {
-            assert!(MemberSearch::new(String::new(), vec![], page, page_size).is_err());
+            assert!(
+                MemberSearch::new(String::new(), vec![], None, None, vec![], page, page_size)
+                    .is_err()
+            );
         }
     }
 
@@ -323,8 +360,17 @@ mod tests {
             (2, 11, (2, 2)),
             (99, 31, (4, 4)),
         ] {
-            let search = MemberSearch::new(String::new(), vec![], page, 10).unwrap();
+            let search =
+                MemberSearch::new(String::new(), vec![], None, None, vec![], page, 10).unwrap();
             assert_eq!(search.resolve_page(matching_total), expected);
         }
+    }
+
+    #[test]
+    fn search_rejects_min_greater_than_max_birth_year() {
+        assert!(
+            MemberSearch::new(String::new(), vec![], Some(2020), Some(2019), vec![], 1, 10)
+                .is_err()
+        );
     }
 }

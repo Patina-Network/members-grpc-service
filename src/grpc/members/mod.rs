@@ -5,17 +5,17 @@ use tonic::{Request, Response, Status};
 
 use crate::{
     db::members::MembersRepository,
-    domain::members::{AutocompleteField, MemberRole as StoredRole, MemberSearch},
+    domain::members::AutocompleteField,
     grpc::database_status,
     proto::members::{
         GetMemberRequest, GetMemberResponse, ListCareersRequest, ListCareersResponse,
         ListGradDatesRequest, ListGradDatesResponse, ListIndustriesRequest, ListIndustriesResponse,
         ListMembersRequest, ListMembersResponse, ListSchoolsRequest, ListSchoolsResponse, Member,
-        MemberRole, members_service_server,
+        members_service_server,
     },
 };
 
-use reader::{MembersReader, is_search};
+use reader::{MembersReader, SensitiveFilters, is_search};
 
 const DEFAULT_AUTOCOMPLETE_LIMIT: u32 = 10;
 const MAX_AUTOCOMPLETE_LIMIT: u32 = 50;
@@ -36,53 +36,6 @@ impl<R: MembersRepository> MembersService<R> {
             reader: MembersReader::new(repository.clone()),
             repository,
         }
-    }
-
-    async fn search(&self, request: ListMembersRequest) -> Result<ListMembersResponse, Status> {
-        if request.include_archived {
-            return Err(Status::invalid_argument(
-                "include_archived is not supported with query, roles or page",
-            ));
-        }
-        if !request.page_token.is_empty() {
-            return Err(Status::invalid_argument(
-                "page_token is not supported with query, roles or page; use page instead",
-            ));
-        }
-
-        let query = request.query.trim().to_lowercase();
-        if query.len() > 256 {
-            return Err(Status::invalid_argument("query must be at most 256 bytes"));
-        }
-
-        let roles = search_roles(request.roles)?;
-
-        let page_size = match request.page_size {
-            0 => 10,
-            size if size < 0 => {
-                return Err(Status::invalid_argument("page_size must not be negative"));
-            }
-            size => (size as u32).min(100),
-        };
-
-        let search = MemberSearch::new(query, roles, request.page.max(1), page_size)
-            .map_err(Status::invalid_argument)?;
-
-        let result = self
-            .repository
-            .search(search)
-            .await
-            .map_err(database_status)?;
-
-        Ok(ListMembersResponse {
-            members: result.members.into_iter().map(Into::into).collect(),
-            next_page_token: String::new(),
-            total: result.total,
-            matching_total: result.matching_total,
-            page: result.page,
-            pages: result.pages,
-            has_next_page: u64::from(result.page) < result.pages,
-        })
     }
 
     async fn autocomplete(
@@ -134,7 +87,21 @@ impl<R: MembersRepository> members_service_server::MembersService for MembersSer
             .into());
         }
 
-        Ok(self.search(request).await?.into())
+        let page = self
+            .reader
+            .search(request, SensitiveFilters::default())
+            .await?;
+
+        Ok(ListMembersResponse {
+            has_next_page: page.has_next_page(),
+            members: page.members,
+            next_page_token: String::new(),
+            total: page.total,
+            matching_total: page.matching_total,
+            page: page.page,
+            pages: page.pages,
+        }
+        .into())
     }
 
     async fn list_careers(
@@ -184,33 +151,15 @@ impl<R: MembersRepository> members_service_server::MembersService for MembersSer
     }
 }
 
-fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
-    roles.into_iter().try_fold(Vec::new(), |mut roles, role| {
-        let role = match MemberRole::try_from(role) {
-            Ok(MemberRole::Board) => StoredRole::Board,
-            Ok(MemberRole::Mentor) => StoredRole::Mentor,
-            Ok(MemberRole::Mentee) => StoredRole::Mentee,
-            Ok(MemberRole::Donor) => StoredRole::Donor,
-            Ok(MemberRole::Volunteer) => StoredRole::Volunteer,
-            Ok(MemberRole::Googler) => StoredRole::Googler,
-            Ok(MemberRole::RecruitmentLead) => StoredRole::RecruitmentLead,
-            _ => return Err(Status::invalid_argument("invalid member role")),
-        };
-        if !roles.contains(&role) {
-            roles.push(role);
-        }
-        Ok(roles)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
     use tonic::Code;
 
     use crate::{
-        db::members::fake::FakeMembersRepository, domain::members::Member as StoredMember,
-        proto::members::get_member_request::Identifier,
+        db::members::fake::FakeMembersRepository,
+        domain::members::{Gender, Member as StoredMember, MemberRole as StoredRole},
+        proto::members::{MemberRole, get_member_request::Identifier},
     };
 
     use super::{members_service_server::MembersService as _, *};
@@ -401,6 +350,8 @@ mod tests {
             updated_at: DateTime::UNIX_EPOCH,
             archived_at: (id == 3).then_some(DateTime::UNIX_EPOCH),
             secondary_emails: vec![format!("secondary{id}@example.org")],
+            birth_year: Some(1990),
+            gender: Some(Gender::Male),
         }
     }
 
@@ -735,20 +686,6 @@ mod tests {
         assert_eq!(
             response.members[0].roles.as_ref().unwrap().values,
             [MemberRole::Mentor as i32, MemberRole::Donor as i32]
-        );
-    }
-
-    #[test]
-    fn search_roles_deduplicate_and_still_reject_invalid_values() {
-        let mentor = MemberRole::Mentor as i32;
-        let board = MemberRole::Board as i32;
-        assert_eq!(
-            search_roles(vec![mentor, board, mentor]).unwrap(),
-            [StoredRole::Mentor, StoredRole::Board]
-        );
-        assert_eq!(
-            search_roles(vec![mentor, mentor, 0]).unwrap_err().code(),
-            Code::InvalidArgument
         );
     }
 

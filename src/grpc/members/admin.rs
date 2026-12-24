@@ -17,9 +17,8 @@ use crate::{
     },
     metrics::{BulkOperationKind, BulkOperationOutcome, record_bulk_member_operation},
     proto::members::{
-        CommunicationMethod as ProtoMethod, GetMemberRequest, MemberRole as ProtoRole, MemberRoles,
-        PreferredCommunications,
-        ListMembersRequest,
+        CommunicationMethod as ProtoMethod, GetMemberRequest, ListMembersRequest,
+        MemberRole as ProtoRole, MemberRoles, PreferredCommunications,
         admin::{
             ArchiveMemberRequest, ArchiveMemberResponse, BulkMemberOperationsRequest,
             BulkMemberOperationsResponse, CreateMemberRequest, CreateMemberResponse,
@@ -585,7 +584,7 @@ mod tests {
     use crate::{
         domain::members::Member as StoredMember,
         grpc::timestamp,
-        proto::members::{ListMembersRequest, SecondaryEmails, admin::UpsertMemberRequest},
+        proto::members::{GetMemberRequest, SecondaryEmails, admin::UpsertMemberRequest},
     };
 
     use super::{members_admin_service_server::MembersAdminService as _, *};
@@ -1421,7 +1420,6 @@ mod tests {
     }
 
     #[test]
-
     fn invalid_gender_values_are_rejected() {
         for gender in [-1, 5, 99] {
             let Err(error) = CreateMember::try_from(CreateMemberRequest {

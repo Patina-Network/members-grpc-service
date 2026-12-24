@@ -41,7 +41,7 @@ const SEARCH_FILTER: &str = r#"
                 AND "UserEmails".email ILIKE '%' || $1 || '%'
         )
     )
-    AND (cardinality($3::"Gender"[]) = 0 OR gender = ANY($3))
+    AND (cardinality($3::gender[]) = 0 OR gender = ANY($3))
     AND ($4::int IS NULL OR "birthYear" >= $4)
     AND ($5::int IS NULL OR "birthYear" <= $5)
 "#;
@@ -565,7 +565,7 @@ impl PgMembersRepository {
                 school = $13,
                 grad_date = $14,
                 "birthYear" = $15,
-                "gender" = $16
+                gender = $16
             WHERE
                 id = $1
             RETURNING

@@ -9,11 +9,19 @@ option go_package = "patinanetwork.org/grpc/members-grpc-service/admin;membersad
 option java_package = "org.patinanetwork.grpc.members.admin.v1";
 option java_multiple_files = true;
 
+enum Gender {
+  GENDER_UNSPECIFIED = 0;
+  GENDER_MALE = 1;
+  GENDER_FEMALE = 2;
+  GENDER_NON_BINARY = 3;
+  GENDER_OTHER = 4;
+}
+
 service MembersAdminService {
   rpc getSensitiveMember(members.GetMemberRequest)
       returns (GetSensitiveMemberResponse);
 
-  rpc listSensitiveMembers(members.ListMembersRequest)
+  rpc listSensitiveMembers(ListSensitiveMembersRequest)
       returns (ListSensitiveMembersResponse);
 
   rpc createMember(CreateMemberRequest) returns (CreateMemberResponse);
@@ -51,13 +59,34 @@ message SensitiveMember {
   optional members.PreferredCommunications preferred_communications = 18;
   optional members.SecondaryEmails secondary_emails = 19;
   optional members.MemberRoles roles = 20;
+  optional int32 birth_year = 21;
+  optional Gender gender = 22;
 }
 
 message GetSensitiveMemberResponse { SensitiveMember member = 1; }
 
+message ListSensitiveMembersRequest {
+  bool include_archived = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  string query = 4;
+  repeated members.MemberRole roles = 5;
+  uint32 page = 6;
+
+  // Range is inclusive, empty means unbounded
+  optional int32 min_birth_year = 7;
+  optional int32 max_birth_year = 8;
+  repeated Gender genders = 9;
+}
+
 message ListSensitiveMembersResponse {
   repeated SensitiveMember members = 1;
   string next_page_token = 2;
+  uint64 total = 3;
+  uint64 matching_total = 4;
+  uint32 page = 5;
+  uint64 pages = 6;
+  bool has_next_page = 7;
 }
 
 message CreateMemberRequest {
@@ -82,6 +111,8 @@ message CreateMemberRequest {
   optional members.PreferredCommunications preferred_communications = 15;
   optional members.SecondaryEmails secondary_emails = 16;
   optional members.MemberRoles roles = 17;
+  optional int32 birth_year = 18;
+  optional Gender gender = 19;
 }
 
 message CreateMemberResponse { SensitiveMember member = 1; }
@@ -114,6 +145,10 @@ message UpdateMemberRequest {
   optional members.PreferredCommunications preferred_communications = 16;
   optional members.SecondaryEmails secondary_emails = 17;
   optional members.MemberRoles roles = 18;
+  // unset = dont change, 0 clears it
+  optional int32 birth_year = 19;
+  // unset = dont change, GENDER_UNSPECIFIED clears it
+  optional Gender gender = 20;
 }
 
 message UpdateMemberResponse { SensitiveMember member = 1; }

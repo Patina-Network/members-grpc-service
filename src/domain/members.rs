@@ -25,7 +25,7 @@ pub enum CommunicationMethod {
     LinkedIn,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
-#[sqlx(type_name = "\"Gender\"", rename_all = "snake_case")]
+#[sqlx(type_name = "gender", rename_all = "snake_case")]
 pub enum Gender {
     Male,
     Female,

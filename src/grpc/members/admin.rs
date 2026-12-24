@@ -594,7 +594,7 @@ mod tests {
     use crate::{
         domain::members::Member as StoredMember,
         grpc::timestamp,
-        proto::members::{ListMembersRequest, SecondaryEmails, admin::UpsertMemberRequest},
+        proto::members::{GetMemberRequest, SecondaryEmails, admin::UpsertMemberRequest},
     };
 
     use super::{members_admin_service_server::MembersAdminService as _, *};
@@ -1430,7 +1430,6 @@ mod tests {
     }
 
     #[test]
-
     fn invalid_gender_values_are_rejected() {
         for gender in [-1, 5, 99] {
             let Err(error) = CreateMember::try_from(CreateMemberRequest {

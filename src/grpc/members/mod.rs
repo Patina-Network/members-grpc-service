@@ -766,6 +766,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn school_and_grad_date_autocomplete_skip_blank_values() {
+        let mut rows: Vec<_> = (1..=3).map(stored).collect();
+        for (row, (school, grad_date)) in
+            rows.iter_mut()
+                .zip([("", " "), ("  ", ""), ("Hunter", "Spring 2028")])
+        {
+            row.school = Some(school.into());
+            row.grad_date = Some(grad_date.into());
+        }
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        let schools = service
+            .list_schools(Request::new(ListSchoolsRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .schools;
+        assert_eq!(schools, ["Hunter"]);
+
+        let grad_dates = service
+            .list_grad_dates(Request::new(ListGradDatesRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .grad_dates;
+        assert_eq!(grad_dates, ["Spring 2028"]);
+    }
+
+    #[tokio::test]
     async fn autocomplete_field_filters_match_whole_values_and_combine() {
         let mut rows: Vec<_> = (1..=4).map(stored).collect();
         for (row, (career, company, industry, school, grad_date)) in rows.iter_mut().zip([

@@ -1155,7 +1155,7 @@ impl MembersRepository for PgMembersRepository {
                     FROM
                         "Member"
                     WHERE
-                        school IS NOT NULL
+                        school ~ '\S'
                         AND school ILIKE $1
                     GROUP BY
                         school
@@ -1179,7 +1179,7 @@ impl MembersRepository for PgMembersRepository {
                     FROM
                         "Member"
                     WHERE
-                        grad_date IS NOT NULL
+                        grad_date ~ '\S'
                         AND grad_date ILIKE $1
                     GROUP BY
                         grad_date
@@ -1429,8 +1429,14 @@ pub mod fake {
                     AutocompleteField::Career => member.career.as_deref(),
                     AutocompleteField::Company => member.company.as_deref(),
                     AutocompleteField::Industry => member.industry.as_deref(),
-                    AutocompleteField::School => member.school.as_deref(),
-                    AutocompleteField::GradDate => member.grad_date.as_deref(),
+                    AutocompleteField::School => member
+                        .school
+                        .as_deref()
+                        .filter(|value| !value.trim().is_empty()),
+                    AutocompleteField::GradDate => member
+                        .grad_date
+                        .as_deref()
+                        .filter(|value| !value.trim().is_empty()),
                 }) {
                     if value.to_lowercase().contains(&query) {
                         *counts.entry(value).or_default() += 1;

@@ -34,7 +34,7 @@ jobs:
   clear:
     if: github.actor == 'pat-agent[bot]'
     name: Clear staging DB
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     timeout-minutes: 15
     steps:
       - name: Get PR head SHA

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   testMigrations:
     name: Test database migrations
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     timeout-minutes: 10
     steps:
       - name: Checkout Repository
@@ -36,7 +36,7 @@ jobs:
 
   test:
     name: Run Tests
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
 
     steps:
       - name: Checkout Repository
@@ -62,7 +62,7 @@ jobs:
 
   buildUploadClientsImageStaging:
     name: Build and upload beta gRPC clients
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     needs: [test, testMigrations]
 
     if: github.event_name == 'pull_request'
@@ -107,9 +107,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-26.04
+            runner: ${{ vars.UBUNTU_RUNNER }}
           - arch: arm64
-            runner: ubuntu-26.04-arm
+            runner: ${{ vars.UBUNTU_ARM_RUNNER }}
 
     steps:
       - name: Checkout Repository
@@ -140,7 +140,7 @@ jobs:
 
   deployStaging:
     name: Deploy to staging
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     needs: [buildUploadServerImageStaging]
 
     if: >-
@@ -170,7 +170,7 @@ jobs:
 
   migrateStaging:
     name: Migrate staging database from main
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     needs: [test, testMigrations]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     timeout-minutes: 15
@@ -219,9 +219,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-26.04
+            runner: ${{ vars.UBUNTU_RUNNER }}
           - arch: arm64
-            runner: ubuntu-26.04-arm
+            runner: ${{ vars.UBUNTU_ARM_RUNNER }}
 
     steps:
       - name: Checkout Repository
@@ -250,7 +250,7 @@ jobs:
 
   createTag:
     name: Create new tag
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     needs: [buildUploadServerImage]
 
     if: github.ref_name == 'main'

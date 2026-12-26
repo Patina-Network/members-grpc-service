@@ -23,9 +23,9 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ubuntu-26.04
+            runner: ${{ vars.UBUNTU_RUNNER }}
           - arch: arm64
-            runner: ubuntu-26.04-arm
+            runner: ${{ vars.UBUNTU_ARM_RUNNER }}
 
     steps:
       - name: Checkout Repository
@@ -54,7 +54,7 @@ jobs:
 
   deployToProduction:
     name: Deploy to Production
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
     needs: [promoteImage]
     timeout-minutes: 20
 
@@ -97,7 +97,7 @@ jobs:
 
   buildAndDeployClients:
     name: Build and deploy gRPC clients
-    runs-on: ubuntu-26.04
+    runs-on: ${{ vars.UBUNTU_RUNNER }}
 
     steps:
       - name: Checkout Repository

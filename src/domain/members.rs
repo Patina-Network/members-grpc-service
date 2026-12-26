@@ -43,6 +43,7 @@ pub struct Member {
     pub linkedin_username: Option<String>,
     pub instagram_username: Option<String>,
     pub career: Option<String>,
+    pub company: Option<String>,
     pub industry: Option<String>,
     pub school: Option<String>,
     pub grad_date: Option<String>,
@@ -63,6 +64,7 @@ pub enum MemberIdentifier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutocompleteField {
     Career,
+    Company,
     Industry,
     School,
     GradDate,
@@ -78,6 +80,7 @@ pub struct CreateMember {
     pub linkedin_username: Option<String>,
     pub instagram_username: Option<String>,
     pub career: Option<String>,
+    pub company: Option<String>,
     pub industry: Option<String>,
     pub school: Option<String>,
     pub grad_date: Option<String>,
@@ -98,6 +101,7 @@ pub struct UpdateMember {
     pub linkedin_username: Option<Option<String>>,
     pub instagram_username: Option<Option<String>>,
     pub career: Option<Option<String>>,
+    pub company: Option<Option<String>>,
     pub industry: Option<Option<String>>,
     pub school: Option<Option<String>>,
     pub grad_date: Option<Option<String>>,
@@ -142,6 +146,7 @@ impl UpsertWrite {
             linkedin_username: member.linkedin_username.map(Some),
             instagram_username: member.instagram_username.map(Some),
             career: member.career.map(Some),
+            company: member.company.map(Some),
             industry: member.industry.map(Some),
             school: member.school.map(Some),
             grad_date: member.grad_date.map(Some),
@@ -153,9 +158,19 @@ impl UpsertWrite {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberFilters {
+    pub roles: Vec<MemberRole>,
+    pub careers: Vec<String>,
+    pub companies: Vec<String>,
+    pub industries: Vec<String>,
+    pub schools: Vec<String>,
+    pub grad_dates: Vec<String>,
+}
+
 pub struct MemberSearch {
     pub query: String,
-    pub roles: Vec<MemberRole>,
+    pub filters: MemberFilters,
     page: u32,
     page_size: u32,
 }
@@ -171,7 +186,7 @@ pub struct MemberSearchPage {
 impl MemberSearch {
     pub fn new(
         query: String,
-        roles: Vec<MemberRole>,
+        filters: MemberFilters,
         page: u32,
         page_size: u32,
     ) -> Result<Self, &'static str> {
@@ -180,7 +195,7 @@ impl MemberSearch {
         }
         Ok(Self {
             query,
-            roles,
+            filters,
             page,
             page_size,
         })
@@ -219,6 +234,7 @@ mod tests {
             linkedin_username: None,
             instagram_username: None,
             career: None,
+            company: None,
             industry: None,
             school: None,
             grad_date: None,
@@ -249,6 +265,7 @@ mod tests {
                 linkedin_username: None,
                 instagram_username: None,
                 career: None,
+                company: None,
                 industry: None,
                 school: None,
                 grad_date: None,
@@ -310,7 +327,10 @@ mod tests {
     #[test]
     fn search_rejects_zero_pagination_values() {
         for (page, page_size) in [(0, 10), (1, 0), (0, 0)] {
-            assert!(MemberSearch::new(String::new(), vec![], page, page_size).is_err());
+            assert!(
+                MemberSearch::new(String::new(), MemberFilters::default(), page, page_size)
+                    .is_err()
+            );
         }
     }
 
@@ -323,7 +343,8 @@ mod tests {
             (2, 11, (2, 2)),
             (99, 31, (4, 4)),
         ] {
-            let search = MemberSearch::new(String::new(), vec![], page, 10).unwrap();
+            let search =
+                MemberSearch::new(String::new(), MemberFilters::default(), page, 10).unwrap();
             assert_eq!(search.resolve_page(matching_total), expected);
         }
     }

@@ -51,6 +51,7 @@ message SensitiveMember {
   optional members.PreferredCommunications preferred_communications = 18;
   optional members.SecondaryEmails secondary_emails = 19;
   optional members.MemberRoles roles = 20;
+  optional string company = 21;
 }
 
 message GetSensitiveMemberResponse { SensitiveMember member = 1; }
@@ -82,6 +83,7 @@ message CreateMemberRequest {
   optional members.PreferredCommunications preferred_communications = 15;
   optional members.SecondaryEmails secondary_emails = 16;
   optional members.MemberRoles roles = 17;
+  optional string company = 18;
 }
 
 message CreateMemberResponse { SensitiveMember member = 1; }
@@ -114,6 +116,7 @@ message UpdateMemberRequest {
   optional members.PreferredCommunications preferred_communications = 16;
   optional members.SecondaryEmails secondary_emails = 17;
   optional members.MemberRoles roles = 18;
+  optional string company = 19;
 }
 
 message UpdateMemberResponse { SensitiveMember member = 1; }

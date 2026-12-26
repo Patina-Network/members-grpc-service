@@ -65,7 +65,7 @@ impl<R: MembersRepository, T: From<BaseMember>> MembersReader<R, T> {
     pub async fn list(&self, request: ListMembersRequest) -> Result<(Vec<T>, String), Status> {
         if is_search(&request) {
             return Err(Status::invalid_argument(
-                "query, roles and page are not supported when listing by page_token",
+                "query, filters and page are not supported when listing by page_token",
             ));
         }
 
@@ -93,7 +93,14 @@ impl<R: MembersRepository, T: From<BaseMember>> MembersReader<R, T> {
 /// Whether a `ListMembersRequest` asks for a search (page-numbered, filtered)
 /// rather than a plain cursor-paged list.
 pub fn is_search(request: &ListMembersRequest) -> bool {
-    !request.query.trim().is_empty() || !request.roles.is_empty() || request.page != 0
+    !request.query.trim().is_empty()
+        || !request.roles.is_empty()
+        || !request.careers.is_empty()
+        || !request.companies.is_empty()
+        || !request.industries.is_empty()
+        || !request.schools.is_empty()
+        || !request.grad_dates.is_empty()
+        || request.page != 0
 }
 
 fn preferences(values: Vec<StoredMethod>) -> Option<PreferredCommunications> {
@@ -164,6 +171,7 @@ impl From<BaseMember> for Member {
             linkedin_username: member.linkedin_username,
             instagram_username: member.instagram_username,
             career: member.career,
+            company: member.company,
             industry: member.industry,
             school: member.school,
             grad_date: member.grad_date,
@@ -189,6 +197,7 @@ impl From<BaseMember> for SensitiveMember {
             linkedin_username: member.linkedin_username,
             instagram_username: member.instagram_username,
             career: member.career,
+            company: member.company,
             industry: member.industry,
             school: member.school,
             grad_date: member.grad_date,

@@ -50,8 +50,10 @@ impl UpdateMember {
                 "secondary_emails cannot contain the primary email".into(),
             ));
         }
+
         set(&mut after.birth_year, self.birth_year);
         set(&mut after.gender, self.gender);
+
         Ok(after)
     }
 }

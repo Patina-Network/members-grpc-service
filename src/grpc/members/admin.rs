@@ -2,7 +2,7 @@ mod outcome;
 
 use std::{collections::HashSet, time::Duration};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use prost_types::Timestamp;
 use tonic::{Request, Response, Status};
 
@@ -229,7 +229,7 @@ fn parse_birth_year(value: Option<i32>) -> Result<Option<Option<i32>>, Status> {
         .map(|year| {
             if year == 0 {
                 Ok(None)
-            } else if !(1900..=2100).contains(&year) {
+            } else if !(1900..=Utc::now().year()).contains(&year) {
                 Err(Status::invalid_argument("birth_year is invalid"))
             } else {
                 Ok(Some(year))
@@ -254,19 +254,12 @@ fn parse_gender(value: Option<i32>) -> Result<Option<Option<Gender>>, Status> {
 fn search_genders(genders: Vec<i32>) -> Result<Vec<Gender>, Status> {
     genders
         .into_iter()
-        .try_fold(Vec::new(), |mut genders, gender| {
-            let gender = match ProtoGender::try_from(gender) {
-                Ok(ProtoGender::Male) => Gender::Male,
-                Ok(ProtoGender::Female) => Gender::Female,
-                Ok(ProtoGender::NonBinary) => Gender::NonBinary,
-                Ok(ProtoGender::Other) => Gender::Other,
-                _ => return Err(Status::invalid_argument("invalid gender")),
-            };
-            if !genders.contains(&gender) {
-                genders.push(gender);
-            }
-            Ok(genders)
+        .map(|gender| {
+            parse_gender(Some(gender))?
+                .flatten()
+                .ok_or_else(|| Status::invalid_argument("invalid gender"))
         })
+        .collect()
 }
 
 impl TryFrom<CreateMemberRequest> for CreateMember {
@@ -1418,7 +1411,7 @@ mod tests {
 
     #[test]
     fn out_of_range_birth_year_are_rejected() {
-        for birth_year in [1899, 2101] {
+        for birth_year in [1899, Utc::now().year() + 1] {
             let Err(error) = CreateMember::try_from(CreateMemberRequest {
                 birth_year: Some(birth_year),
                 ..input("a@example.org")
@@ -1427,6 +1420,27 @@ mod tests {
             };
             assert_eq!(error.code(), Code::InvalidArgument);
         }
+    }
+
+    #[test]
+    fn update_clears_or_keeps_birth_year_and_gender() {
+        let cleared = UpdateMember::try_from(UpdateMemberRequest {
+            member_id: 1,
+            birth_year: Some(0),
+            gender: Some(ProtoGender::Unspecified as i32),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(cleared.birth_year, Some(None));
+        assert_eq!(cleared.gender, Some(None));
+
+        let untouched = UpdateMember::try_from(UpdateMemberRequest {
+            member_id: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(untouched.birth_year, None);
+        assert_eq!(untouched.gender, None);
     }
 
     #[test]

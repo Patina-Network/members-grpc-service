@@ -4,8 +4,8 @@ use chrono::Utc;
 use sqlx::PgPool;
 
 use crate::domain::members::{
-    AutocompleteField, CommunicationMethod, CreateMember, Member, MemberIdentifier, MemberRole,
-    MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_set,
+    AutocompleteField, CommunicationMethod, CreateMember, Gender, Member, MemberIdentifier,
+    MemberRole, MemberSearch, MemberSearchPage, OperationOutcome, UpdateMember, normalize_set,
 };
 
 const SEARCH_FILTER: &str = r#"
@@ -61,6 +61,9 @@ const SEARCH_FILTER: &str = r#"
                 AND "UserEmails".email ILIKE '%' || $1 || '%'
         )
     )
+    AND (cardinality($8::gender[]) = 0 OR gender = ANY($8))
+    AND ($9::int IS NULL OR "birthYear" >= $9)
+    AND ($10::int IS NULL OR "birthYear" <= $10)
 "#;
 
 #[derive(sqlx::FromRow)]
@@ -79,6 +82,8 @@ struct MemberRow {
     profile: Option<String>,
     school: Option<String>,
     grad_date: Option<String>,
+    birth_year: Option<i32>,
+    gender: Option<Gender>,
     updated_at: chrono::DateTime<Utc>,
     archived_at: Option<chrono::DateTime<Utc>>,
 }
@@ -107,6 +112,8 @@ impl From<MemberRow> for Member {
             roles: vec![],
             preferred_communications: vec![],
             secondary_emails: vec![],
+            birth_year: row.birth_year,
+            gender: row.gender,
         }
     }
 }
@@ -192,6 +199,9 @@ impl PgMembersRepository {
             .bind(&search.filters.industries)
             .bind(&search.filters.schools)
             .bind(&search.filters.grad_dates)
+            .bind(&search.filters.genders)
+            .bind(search.filters.min_birth_year)
+            .bind(search.filters.max_birth_year)
             .fetch_one(pool)
             .await?;
 
@@ -220,12 +230,14 @@ impl PgMembersRepository {
                 profile,
                 school,
                 grad_date,
+                "birthYear" AS birth_year,
+                gender,
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             FROM "Member"
             WHERE {SEARCH_FILTER}
             ORDER BY id DESC
-            LIMIT $8 OFFSET $9
+            LIMIT $11 OFFSET $12
             "#
         );
         let page_size = i64::from(search.page_size());
@@ -238,6 +250,9 @@ impl PgMembersRepository {
             .bind(&search.filters.industries)
             .bind(&search.filters.schools)
             .bind(&search.filters.grad_dates)
+            .bind(&search.filters.genders)
+            .bind(search.filters.min_birth_year)
+            .bind(search.filters.max_birth_year)
             .bind(page_size)
             .bind(i64::from(page - 1) * page_size)
             .fetch_all(pool)
@@ -535,6 +550,8 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
+                "birthYear" AS birth_year,
+                gender as "gender: Gender",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             FROM
@@ -581,7 +598,9 @@ impl PgMembersRepository {
                 "updatedAt" = $12,
                 school = $13,
                 grad_date = $14,
-                company = $15
+                company = $15,
+                "birthYear" = $16,
+                gender = $17
             WHERE
                 id = $1
             RETURNING
@@ -599,6 +618,8 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
+                "birthYear" AS birth_year,
+                gender as "gender: Gender",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -616,7 +637,9 @@ impl PgMembersRepository {
             Utc::now(),
             after.school,
             after.grad_date,
-            after.company
+            after.company,
+            after.birth_year,
+            after.gender as Option<Gender>
         )
         .fetch_one(&mut **tx)
         .await?
@@ -701,6 +724,8 @@ impl PgMembersRepository {
                 school,
                 grad_date,
                 profile,
+                "birthYear" AS birth_year,
+                gender as "gender: Gender",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -732,6 +757,8 @@ impl PgMembersRepository {
                     school,
                     grad_date,
                     profile,
+                    "birthYear" AS birth_year,
+                    gender as "gender: Gender",
                     "updatedAt" AS updated_at,
                     "archivedAt" AS archived_at
                 FROM
@@ -778,6 +805,8 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
+                        "birthYear" AS birth_year,
+                        gender as "gender: Gender",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -809,6 +838,8 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
+                        "birthYear" AS birth_year,
+                        gender as "gender: Gender",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -848,6 +879,8 @@ impl MembersRepository for PgMembersRepository {
                         school,
                         grad_date,
                         profile,
+                        "birthYear" AS birth_year,
+                        gender as "gender: Gender",
                         "updatedAt" AS updated_at,
                         "archivedAt" AS archived_at
                     FROM
@@ -896,6 +929,8 @@ impl MembersRepository for PgMembersRepository {
                 school,
                 grad_date,
                 profile,
+                "birthYear" AS birth_year,
+                gender as "gender: Gender",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             FROM
@@ -965,9 +1000,9 @@ impl MembersRepository for PgMembersRepository {
             r#"
             INSERT INTO "Member"
                 ("firstName", "lastName", "joinedAt", "discordId", "discordUsername",
-                 "linkedinUsername", "instagramUsername", career, industry, profile, "updatedAt", school, grad_date, company)
+                 "linkedinUsername", "instagramUsername", career, industry, profile, "updatedAt", school, grad_date, company, "birthYear", gender)
             VALUES
-                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             RETURNING
                 id,
                 "firstName" AS first_name,
@@ -983,6 +1018,8 @@ impl MembersRepository for PgMembersRepository {
                 school,
                 grad_date,
                 profile,
+                "birthYear" AS birth_year,
+                gender as "gender: Gender",
                 "updatedAt" AS updated_at,
                 "archivedAt" AS archived_at
             "#,
@@ -999,7 +1036,9 @@ impl MembersRepository for PgMembersRepository {
             now,
             input.school,
             input.grad_date,
-            input.company
+            input.company,
+            input.birth_year,
+            input.gender as Option<Gender>
         )
         .fetch_one(&mut *tx)
         .await?
@@ -1315,7 +1354,15 @@ pub mod fake {
                             .chain(std::iter::once(m.email.as_str()))
                             .chain(m.secondary_emails.iter().map(String::as_str))
                             .any(|v| v.to_lowercase().starts_with(&search.query));
-                        filters_match && text_matches
+                        let gender_matches = filters.genders.is_empty()
+                            || m.gender.is_some_and(|g| filters.genders.contains(&g));
+                        let year_matches = filters
+                            .min_birth_year
+                            .is_none_or(|min| m.birth_year.is_some_and(|y| y >= min))
+                            && filters
+                                .max_birth_year
+                                .is_none_or(|max| m.birth_year.is_some_and(|y| y <= max));
+                        filters_match && text_matches && gender_matches && year_matches
                     })
                     .collect();
 
@@ -1367,6 +1414,8 @@ pub mod fake {
                     updated_at: DateTime::UNIX_EPOCH,
                     archived_at: None,
                     secondary_emails: input.secondary_emails.unwrap_or_default(),
+                    birth_year: input.birth_year,
+                    gender: input.gender,
                 })
             })
             .await

@@ -208,8 +208,6 @@ fn search_roles(roles: Vec<i32>) -> Result<Vec<StoredRole>, Status> {
             Ok(ProtoRole::Mentee) => StoredRole::Mentee,
             Ok(ProtoRole::Donor) => StoredRole::Donor,
             Ok(ProtoRole::Volunteer) => StoredRole::Volunteer,
-            Ok(ProtoRole::Googler) => StoredRole::Googler,
-            Ok(ProtoRole::RecruitmentLead) => StoredRole::RecruitmentLead,
             _ => return Err(Status::invalid_argument("invalid member role")),
         };
         if !roles.contains(&role) {
@@ -265,8 +263,6 @@ impl From<StoredRole> for i32 {
             StoredRole::Mentor => ProtoRole::Mentor,
             StoredRole::Donor => ProtoRole::Donor,
             StoredRole::Volunteer => ProtoRole::Volunteer,
-            StoredRole::Googler => ProtoRole::Googler,
-            StoredRole::RecruitmentLead => ProtoRole::RecruitmentLead,
         };
         role as i32
     }

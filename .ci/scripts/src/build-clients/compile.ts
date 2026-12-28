@@ -17,6 +17,8 @@ export async function compileClients(version: string) {
       url: PACKAGE_REGISTRY_URL,
       username: requiredEnv("ARTIFACTKEEPER_USERNAME"),
       token: requiredEnv("ARTIFACTKEEPER_TOKEN"),
+      // A re-run publishes the same version again; skip what the earlier attempt already uploaded.
+      skipExisting: true,
     },
     targetLanguages: {
       [ProtobufTargetLanguage.RUST]: {

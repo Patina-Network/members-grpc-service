@@ -1,4 +1,4 @@
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1-alpine3.24 AS chef
+FROM lukemathwalker/cargo-chef:0.1.79-rust-1-alpine3.24 AS chef
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ FROM chef AS build
 COPY --from=planner /app/recipe.json ./
 COPY .cargo ./.cargo
 
-# Only invalidated when Cargo.toml/Cargo.lock change, so dependencies come from the layer cache.
+# Only invalidated when the dependencies change, so they come from the layer cache.
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 COPY Cargo.toml Cargo.lock build.rs ./
@@ -26,7 +26,10 @@ COPY proto ./proto
 COPY src ./src
 COPY .sqlx ./.sqlx
 
-RUN cargo build --release --locked
+# Drop target/ in the same layer so the cached layer holds only the binary, not the build output.
+RUN cargo build --release --locked \
+  && mv target/release/members-grpc-service . \
+  && rm -rf target
 
 FROM mirror.gcr.io/library/alpine:3.24.3 AS server-runtime
 
@@ -35,7 +38,7 @@ RUN addgroup -g 10001 -S grpc-server \
 
 WORKDIR /app
 
-COPY --from=build /app/target/release/members-grpc-service ./
+COPY --from=build /app/members-grpc-service ./
 
 ENV ENVIRONMENT=production
 

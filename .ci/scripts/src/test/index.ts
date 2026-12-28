@@ -1,5 +1,7 @@
-import { LocalPostgresClient, SonarScannerClient } from "@tahminator/pipeline";
+import { GitHubClient, LocalPostgresClient, SonarScannerClient } from "@tahminator/pipeline";
 import { $ } from "bun";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 
 import { exclusions } from "../../../../exclusions";
 import { requiredEnv, SONAR_ORGANIZATION, SONAR_PROJECT_KEY } from "../consts";
@@ -29,6 +31,7 @@ async function main() {
 
   await $`just migrate-ci up`;
   await $`cargo sqlx prepare -- --locked --all-targets`;
+  await uploadSqlxMetadata();
 
   const sonarClient = new SonarScannerClient({
     auth: {
@@ -50,6 +53,21 @@ async function main() {
 
   await sonarClient.runTests();
   await sonarClient.uploadTestCoverage();
+}
+
+/** The image builds compile with SQLX_OFFLINE, so they download this instead of preparing it again. */
+async function uploadSqlxMetadata() {
+  const directory = path.resolve(".sqlx");
+  const files = (await readdir(directory)).map((file) => path.join(directory, file));
+
+  const ghClient = await GitHubClient.createWithDefaultCiToken();
+  await ghClient.uploadArtifact({
+    // Downloaded by name in ci.yaml.
+    name: "sqlx-metadata",
+    files,
+    rootDirectory: directory,
+    retentionDays: 1,
+  });
 }
 
 main()

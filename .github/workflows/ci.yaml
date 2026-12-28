@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           INSTALL_JUST: true
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
@@ -55,9 +55,8 @@ jobs:
           INSTALL_MIGRATE: "true"
           INSTALL_PNPM: true
           PNPM_VERSION: 11.11.0
-          CARGO_PACKAGES: |
-            cargo-tarpaulin@0.37.2
-            sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
+          RUST_TOOLS: cargo-tarpaulin@0.37.2
+          CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
 
       - name: Run Tests
         uses: ./.github/composite/test
@@ -74,7 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
@@ -82,17 +81,7 @@ jobs:
           HEADSCALE_ADDRESS: ${{ secrets.HEADSCALE_ADDRESS }}
           HEADSCALE_USER: ${{ secrets.HEADSCALE_USER }}
           HEADSCALE_PREAUTHKEY: ${{ secrets.HEADSCALE_PREAUTHKEY }}
-          INSTALL_RUST: true
           INSTALL_PROTO_DEPENDENCIES: true
-          INSTALL_JUST: true
-          INSTALL_MIGRATE: "true"
-          CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
-
-      - name: Prepare SQLx metadata
-        run: bun run .ci/scripts/src/prepare-sqlx
-
-      - name: Run Tests
-        run: cargo test
 
       - name: Run script
         run: bun run .ci/scripts/src/build-clients/beta --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }}
@@ -119,25 +108,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
           SECRETS: ${{ toJSON(secrets) }}
-          HEADSCALE_ADDRESS: ${{ secrets.HEADSCALE_ADDRESS }}
-          HEADSCALE_USER: ${{ secrets.HEADSCALE_USER }}
-          HEADSCALE_PREAUTHKEY: ${{ secrets.HEADSCALE_PREAUTHKEY }}
-          INSTALL_RUST: true
-          INSTALL_PROTO_DEPENDENCIES: true
-          INSTALL_JUST: true
-          INSTALL_MIGRATE: "true"
-          CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
 
-      - name: Prepare SQLx metadata
-        run: bun run .ci/scripts/src/prepare-sqlx
-
-      - name: Run Tests
-        run: cargo test
+      - name: Download SQLx metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sqlx-metadata
+          path: .sqlx
 
       - name: Run script
         run: bun run .ci/scripts/src/build-server/staging --sha=${{ github.event.pull_request.head.sha }} --prId=${{ github.event.pull_request.number }} --arch=${{ matrix.arch }}
@@ -160,7 +141,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           SECRETS: ${{ toJSON(secrets) }}
@@ -191,7 +172,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           INSTALL_JUST: true
@@ -234,19 +215,17 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Setup pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true
-          INSTALL_RUST: true
-          INSTALL_PROTO_DEPENDENCIES: true
-          INSTALL_JUST: true
-          INSTALL_MIGRATE: "true"
-          CARGO_PACKAGES: sqlx-cli@0.9.0 --no-default-features --features postgres,rustls
           SECRETS: ${{ toJSON(secrets) }}
 
-      - name: Prepare SQLx metadata
-        run: bun run .ci/scripts/src/prepare-sqlx
+      - name: Download SQLx metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sqlx-metadata
+          path: .sqlx
 
       - name: Build image
         uses: ./.github/composite/build-server
@@ -268,7 +247,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@928429285143084c6eeb0d20cca4d8228b9185ba # 1.1.3-beta.g92842928
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true

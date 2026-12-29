@@ -1,2 +1,8 @@
 [env]
 SQLX_OFFLINE = "true"
+
+[alias]
+# Coverage as CI runs it. Tarpaulin builds into its own target dir without cleaning, so it
+# doesn't wipe or invalidate the clippy build in target/debug, and rust-cache saves both.
+# rust-cache hashes this file into its key, so changing these flags starts a fresh cache.
+coverage = ["tarpaulin", "--locked", "--engine", "llvm", "--skip-clean", "--target-dir", "target/tarpaulin", "--out", "lcov"]

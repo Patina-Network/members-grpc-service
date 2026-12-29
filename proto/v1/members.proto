@@ -30,14 +30,14 @@ service MembersService {
 }
 
 enum MemberRole {
+  reserved 6, 7;
+
   MEMBER_ROLE_UNSPECIFIED = 0;
   MEMBER_ROLE_BOARD = 1;
   MEMBER_ROLE_MENTEE = 2;
   MEMBER_ROLE_MENTOR = 3;
   MEMBER_ROLE_DONOR = 4;
   MEMBER_ROLE_VOLUNTEER = 5;
-  MEMBER_ROLE_GOOGLER = 6;
-  MEMBER_ROLE_RECRUITMENT_LEAD = 7;
 }
 
 enum CommunicationMethod {

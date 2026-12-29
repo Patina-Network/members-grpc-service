@@ -11,8 +11,6 @@ pub enum MemberRole {
     Mentor,
     Donor,
     Volunteer,
-    Googler,
-    RecruitmentLead,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]

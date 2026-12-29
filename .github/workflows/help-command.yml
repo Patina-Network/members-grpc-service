@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Pipeline
-        uses: tahminator/pipeline/actions/setup@c40076057d024b305e8cf39492e2f992bc3146f2 # 1.0.111
+        uses: tahminator/pipeline/actions/setup@f9b1d696087010cfea2fefbb4de0f109194d0732 # 1.1.4
         with:
           GITHUB_SCRIPTS_DIR: ./.ci/scripts
           LINT_CI: true

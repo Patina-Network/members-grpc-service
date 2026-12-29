@@ -637,6 +637,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recruitment_lead_filter_combines_with_roles_and_company() {
+        let mut rows: Vec<_> = (1..=5).map(stored).collect();
+        rows[0].roles = vec![StoredRole::RecruitmentLead];
+        rows[0].company = Some("Google".into());
+        rows[1].roles = vec![StoredRole::RecruitmentLead, StoredRole::Mentor];
+        rows[3].roles = vec![StoredRole::Donor];
+        rows[4].company = Some("google".into());
+        let service = MembersService::new(FakeMembersRepository::Stored(rows));
+
+        for (roles, companies, expected) in [
+            (vec![MemberRole::RecruitmentLead], vec![], vec![2, 1]),
+            (
+                vec![MemberRole::RecruitmentLead, MemberRole::Donor],
+                vec![],
+                vec![4, 2, 1],
+            ),
+            (vec![], vec!["Google"], vec![5, 1]),
+            (vec![MemberRole::RecruitmentLead], vec!["Google"], vec![1]),
+        ] {
+            let response = service
+                .list_members(Request::new(ListMembersRequest {
+                    roles: roles.into_iter().map(|role| role as i32).collect(),
+                    companies: companies.into_iter().map(Into::into).collect(),
+                    page: 1,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+
+            let ids: Vec<_> = response.members.iter().map(|m| m.member_id).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn company_autocomplete_matches_and_ranks_stored_text() {
         let mut rows: Vec<_> = (1..=4).map(stored).collect();
         for (row, company) in rows

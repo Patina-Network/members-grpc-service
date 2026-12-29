@@ -217,6 +217,7 @@ fn parse_roles(input: MemberRoles) -> Result<Vec<MemberRole>, Status> {
             Ok(ProtoRole::Mentor) => Ok(MemberRole::Mentor),
             Ok(ProtoRole::Donor) => Ok(MemberRole::Donor),
             Ok(ProtoRole::Volunteer) => Ok(MemberRole::Volunteer),
+            Ok(ProtoRole::RecruitmentLead) => Ok(MemberRole::RecruitmentLead),
             _ => Err(Status::invalid_argument("roles contains an invalid role")),
         })
         .collect()
@@ -1240,6 +1241,7 @@ mod tests {
             (ProtoRole::Mentor, MemberRole::Mentor),
             (ProtoRole::Donor, MemberRole::Donor),
             (ProtoRole::Volunteer, MemberRole::Volunteer),
+            (ProtoRole::RecruitmentLead, MemberRole::RecruitmentLead),
         ] {
             let created = CreateMember::try_from(CreateMemberRequest {
                 roles: role_values(&[proto]),

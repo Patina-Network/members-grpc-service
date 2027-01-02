@@ -31,7 +31,7 @@ RUN cargo build --release --locked \
   && mv target/release/members-grpc-service . \
   && rm -rf target
 
-FROM mirror.gcr.io/library/alpine:3.24.3 AS server-runtime
+FROM mirror.gcr.io/library/alpine:3.24.4 AS server-runtime
 
 RUN addgroup -g 10001 -S grpc-server \
   && adduser -u 10001 -S -G grpc-server -h /app grpc-server
